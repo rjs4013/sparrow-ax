@@ -160,6 +160,32 @@ export const migrations: Migration[] = [
       CREATE INDEX bid_awards_opening ON bid_awards (opening);
     `,
   },
+  {
+    id: '0007_market_deliveries',
+    // 보안 소프트웨어 분류의 납품요구 전체(모든 판매 업체). 시장 통계(경쟁사 비교 · 점유율)용이며 우리 업체 판정과 무관하게 분류번호가 맞는 행을 모두 저장한다.
+    // 담당자 · 사업자번호 같은 식별 정보는 저장하지 않는다. 변경 차수별 행을 모두 보관하고 조회가 가장 큰 차수를 고른다(delivery_requests와 같은 규칙).
+    sql: `
+      CREATE TABLE market_deliveries (
+        dlvr_req_no TEXT NOT NULL,
+        chg_ord INTEGER NOT NULL,
+        prdct_sno TEXT NOT NULL,
+        corp_name TEXT NOT NULL,
+        maker TEXT NOT NULL,
+        received_date TEXT NOT NULL,
+        demander_code TEXT NOT NULL,
+        demander_name TEXT NOT NULL,
+        demander_kind TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        product_name TEXT NOT NULL,
+        qty INTEGER,
+        amount INTEGER,
+        final_yn INTEGER NOT NULL,
+        collected_at TEXT NOT NULL,
+        PRIMARY KEY (dlvr_req_no, chg_ord, prdct_sno, corp_name)
+      );
+      CREATE INDEX market_deliveries_received_date ON market_deliveries (received_date);
+    `,
+  },
 ];
 
 export function openDb(path: string): DatabaseSync {

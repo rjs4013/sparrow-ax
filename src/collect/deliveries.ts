@@ -1,4 +1,5 @@
 import type { DeliveryRow } from '../db/deliveries.ts';
+import type { MarketRow } from '../db/market.ts';
 import type { Matcher } from '../filters/contracts.ts';
 import { monthRanges, type IsoDate } from '../filters/dates.ts';
 import { field, G2bResponseError } from '../g2b/response.ts';
@@ -13,6 +14,9 @@ export interface DeliveryStats {
   fetched: number;
   companyMatched: number;
   categoryMismatch: number;
+  // 시장 전체(업체 구분 없이 분류번호가 맞는 행)로 모은 행 수와, 접수일자 · 변경 차수 형식이 이상해 건너뛴 행 수.
+  marketRows: number;
+  marketSkipped: number;
 }
 
 const compact = (d: IsoDate) => d.replaceAll('-', '');
@@ -27,10 +31,11 @@ const format = (message: string): never => {
 export async function collectDeliveries(
   deps: { fetchPage: FetchPage; matcher: Matcher; log?: (message: string) => void },
   range: { from: IsoDate; to: IsoDate },
-): Promise<{ rows: DeliveryRow[]; stats: DeliveryStats }> {
+): Promise<{ rows: DeliveryRow[]; market: MarketRow[]; stats: DeliveryStats }> {
   const { matcher } = deps;
-  const stats: DeliveryStats = { fetched: 0, companyMatched: 0, categoryMismatch: 0 };
+  const stats: DeliveryStats = { fetched: 0, companyMatched: 0, categoryMismatch: 0, marketRows: 0, marketSkipped: 0 };
   const rows: DeliveryRow[] = [];
+  const market: MarketRow[] = [];
   const seen = new Set<string>();
 
   for (const month of monthRanges(range.from, range.to)) {
@@ -47,6 +52,23 @@ export async function collectDeliveries(
       if (seen.has(key)) continue;
       seen.add(key);
       stats.fetched++;
+
+      // 시장 전체: 우리 업체인지와 무관하게 분류번호가 맞는 행을 모은다(형식이 이상한 행은 시장 쪽에서는 멈추지 않고 건너뛴다).
+      if (matcher.isMonitoredCategory(field(it, 'prdctClsfcNo'))) {
+        const date = field(it, 'dlvrReqRcptDate');
+        const ord = chgText === '' ? 0 : Number(chgText);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isInteger(ord)) {
+          stats.marketSkipped++;
+        } else {
+          stats.marketRows++;
+          market.push({
+            dlvrReqNo, chgOrd: ord, prdctSno, corpName: field(it, 'corpNm'), maker: (field(it, 'prdctIdntNoNm').split(',')[1] ?? '').trim(),
+            receivedDate: date, demanderCode: field(it, 'dminsttCd'), demanderName: field(it, 'dminsttNm'), demanderKind: field(it, 'dmndInsttDivNm'),
+            productId: field(it, 'prdctIdntNo'), productName: field(it, 'prdctIdntNoNm'), qty: toNumber(field(it, 'prdctQty')),
+            amount: toNumber(field(it, 'prdctAmt')), finalYn: field(it, 'fnlDlvrReqYn') === 'Y',
+          });
+        }
+      }
 
       const companyId = matcher.matchManufacturer(field(it, 'prdctIdntNoNm')) ?? matcher.matchCompany(field(it, 'corpNm'));
       if (companyId === undefined) continue;
@@ -93,5 +115,5 @@ export async function collectDeliveries(
       });
     }
   }
-  return { rows, stats };
+  return { rows, market, stats };
 }

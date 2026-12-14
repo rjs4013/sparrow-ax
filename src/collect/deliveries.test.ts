@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { finishRun, lastRunByKind, startRun } from '../db/contracts.ts';
 import { listDeliveries } from '../db/deliveries.ts';
+import { listMarket } from '../db/market.ts';
 import { migrate, openDb } from '../db/index.ts';
 import { createMatcher, parseMonitoringConfig } from '../filters/contracts.ts';
 import { G2bResponseError } from '../g2b/response.ts';
@@ -69,7 +70,7 @@ test('우리 업체(상호 정확 일치) 행만 저장 행으로 바꾼다', as
     unitPrice: 45_500_000, qty: 1, amount: 45_500_000, deadline: '2026-07-08', contractNo: '002461624', contractStyle: '제3자단가계약',
     finalYn: true, incdecQty: 1, incdecAmt: 45_500_000, verified: true, idConflict: false,
   });
-  assert.deepEqual(stats, { fetched: 2, companyMatched: 1, categoryMismatch: 0 });
+  assert.deepEqual(stats, { fetched: 2, companyMatched: 1, categoryMismatch: 0, marketRows: 2, marketSkipped: 0 });
 });
 
 test('판매 업체가 달라도 규격명의 제조사가 우리 업체면 그 업체 실적이다 (판매 업체명은 그대로 저장)', async () => {
@@ -85,7 +86,33 @@ test('판매 업체가 달라도 규격명의 제조사가 우리 업체면 그 
   assert.deepEqual(rows.map((r) => [r.prdctSno, r.companyId, r.companyName]), [
     ['1', 'a', '소프트캠프 주식회사'], ['2', 'b', '주식회사 에이'], ['3', 'a', '주식회사 에이'],
   ]);
-  assert.deepEqual(stats, { fetched: 5, companyMatched: 4, categoryMismatch: 1 });
+  assert.deepEqual(stats, { fetched: 5, companyMatched: 4, categoryMismatch: 1, marketRows: 4, marketSkipped: 0 });
+});
+
+test('시장 전체: 우리 업체가 아닌 행도 분류번호가 맞으면 시장 행으로 모으고(제조사 포함), 분류번호가 다르면 제외한다', async () => {
+  const client = fakeClient([page([
+    item({ prdctSno: '1', corpNm: '소프트캠프 주식회사', prdctIdntNoNm: '보안소프트웨어, 레드펜소프트, XSCAN V1.0, 서버보안, 1Agent', prdctAmt: '495000' }), // 우리 업체 아님, 제조사 표시
+    item({ prdctSno: '2', corpNm: '주식회사 에이', prdctIdntNoNm: '보안소프트웨어, 에이, 제품, 설명, 1Server' }), // 우리 업체
+    item({ prdctSno: '3', corpNm: '다른회사', prdctIdntNoNm: '웹방화벽' }), // 제조사 형식이 없다 → 제조사 빈 값
+    item({ prdctSno: '4', corpNm: '다른회사', prdctClsfcNo: '43211503' }), // 분류번호가 다르면 시장에서도 제외
+  ])]);
+  const { market, rows, stats } = await collect(client);
+  assert.deepEqual(market.map((m) => [m.prdctSno, m.corpName, m.maker, m.amount]), [
+    ['1', '소프트캠프 주식회사', '레드펜소프트', 495_000], ['2', '주식회사 에이', '에이', 45_500_000], ['3', '다른회사', '', 45_500_000],
+  ]);
+  assert.deepEqual(rows.map((r) => r.prdctSno), ['2']);
+  assert.equal(stats.marketRows, 3);
+});
+
+test('시장 행은 형식이 이상해도 수집 전체를 멈추지 않고 건너뛰어 센다', async () => {
+  const client = fakeClient([page([
+    item({ prdctSno: '1', corpNm: '다른회사', dlvrReqRcptDate: '20260608' }),
+    item({ prdctSno: '2', corpNm: '다른회사', dlvrReqChgOrd: 'x' }),
+    item({ prdctSno: '3', corpNm: '다른회사' }),
+  ])]);
+  const { market, stats } = await collect(client);
+  assert.deepEqual(market.map((m) => m.prdctSno), ['3']);
+  assert.deepEqual([stats.marketRows, stats.marketSkipped], [1, 2]);
 });
 
 test('분류번호가 보안 소프트웨어가 아니면 건너뛰고 건수에 센다', async () => {
@@ -141,6 +168,9 @@ test('백필: 끝까지 성공하면 저장하고 dlvr_backfill 실행 기록을
   const r = await runDeliveryBackfill({ db, client, matcher, range: { from: '2026-06-01', to: '2026-06-30' }, maxCalls: 10, sleep: noSleep, now: () => '2026-10-29T00:00:00Z' });
   assert.equal(r.status, 'success');
   assert.equal(listDeliveries(db, { from: '2026-06-01', to: '2026-06-30' }).length, 1);
+  // 시장 전체도 같은 수집에서 함께 저장하고 실행 기록 메모에 남긴다.
+  assert.equal(listMarket(db, { from: '2026-06-01', to: '2026-06-30' }).length, 1);
+  assert.match(lastRunByKind(db).dlvr_backfill?.note ?? '', /시장 전체 1행/);
   const run = lastRunByKind(db).dlvr_backfill!;
   assert.deepEqual([run.status, run.fetched, run.matched, run.calls, run.rangeFrom, run.rangeTo], ['success', 1, 1, 1, '2026-06-01', '2026-06-30']);
 });
@@ -197,6 +227,8 @@ test('교차 검증: 최근 N일을 다시 받아 저장하고, 새 행 중 다�
   assert.deepEqual([run.status, run.rangeFrom, run.rangeTo, run.fetched, run.matched], ['success', '2026-10-16', '2026-10-29', 4, 4]);
   assert.match(run.note ?? '', /새로 찾은 납품요구 3행/);
   assert.match(run.note ?? '', /놓친 것 1행/);
+  // 교차 검증도 시장 행을 함께 저장한다(받은 4행이 모두 분류번호가 맞다).
+  assert.equal(listMarket(db, { from: '2026-10-01', to: '2026-10-31' }).length, 4);
 });
 
 test('교차 검증: 변경 차수가 새로 나타난 행도 새 행이고, 모두 이미 있으면 0행이다', async () => {
