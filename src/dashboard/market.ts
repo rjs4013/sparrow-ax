@@ -10,7 +10,7 @@ export interface Company {
   productIds?: string[];
 }
 
-// 우리 회사(스패로우)의 업체 id. 화면에서 강조하고 상위 수요기관 · 제품의 기본 대상이다.
+// 우리 회사(스패로우)의 업체 id. 화면에서 강조하고 상위 수요기관의 기본 대상이다.
 export const OUR_COMPANY_ID = 'sparrow';
 
 // 시장 통계의 대상: 제조사가 모니터링 업체이고 그 업체의 확인 대상 제품 목록에 있는 행만 남긴다.
@@ -67,27 +67,19 @@ export interface CompanyCompare {
   requests: number;
   // 시장 전체 금액 대비 점유율(%).
   share: number;
-  prevAmount: number;
-  // 직전 기간 대비 증감(%). 직전 금액이 0이면 비교하지 않는다(null).
-  change: number | null;
 }
 
 // 모니터링 업체별 비교: 금액 큰 순(같으면 업체 목록 순서).
-export function compareCompanies(companies: Company[], current: MarketRow[], previous: MarketRow[]): CompanyCompare[] {
+export function compareCompanies(companies: Company[], current: MarketRow[]): CompanyCompare[] {
   const now = new Map(makerStats(current).map((s) => [s.maker, s]));
-  const before = new Map(makerStats(previous).map((s) => [s.maker, s]));
   const total = marketTotals(current).amount;
   return companies
     .map((c, i) => {
       const cur = now.get(c.label);
-      const prev = before.get(c.label)?.amount ?? 0;
       const amount = cur?.amount ?? 0;
       return {
         order: i,
-        row: {
-          id: c.id, label: c.label, amount, requests: cur?.requests ?? 0, share: percent(amount, total), prevAmount: prev,
-          change: prev > 0 ? Math.round(((amount - prev) / prev) * 1000) / 10 : null,
-        },
+        row: { id: c.id, label: c.label, amount, requests: cur?.requests ?? 0, share: percent(amount, total) },
       };
     })
     .sort((a, b) => b.row.amount - a.row.amount || a.order - b.order)

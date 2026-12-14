@@ -379,7 +379,6 @@ export function buildServer(opts: ServerOptions = {}) {
       // 시장은 확인 대상 제품만이다(보안 소프트웨어 분류 전체가 아니다).
       const load = (r: { from: string; to: string }) => confirmedOnly(listMarket(db, r), companies);
       const rows = load(range);
-      const previous = load(rangeOf(view, shiftOf(view, date, -1)));
       // 월별 추이는 최신 달부터: 연 단위는 그 해의 달(오늘이 속한 달까지), 그 밖에는 고른 날짜가 속한 달까지 최근 6개월.
       const todayMonth = today().slice(0, 7);
       const months: { month: string; rows: ReturnType<typeof listMarket> }[] = [];
@@ -398,11 +397,11 @@ export function buildServer(opts: ServerOptions = {}) {
           months.push({ month: r.from.slice(0, 7), rows: load(r) });
         }
       }
-      const { summary, body } = marketBody({ rows, previous, months, companies, ourId, selectedId, inProgress: range.to >= today(), todayMonth, trendTitle });
+      const { summary, body } = marketBody({ rows, months, companies, ourId, selectedId, todayMonth, trendTitle });
       const controls = `<select name="company" aria-label="업체">${companies.map((c) => `<option value="${esc(c.id)}"${c.id === selectedId ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`;
       const html = shell({
         page: 'market', view, date, company: '', companies: [], range, title: '시장 통계', summary, body, bare: true, views: MARKET_VIEWS, controls, extra: { company: selectedId },
-        note: '시장은 나라장터쇼핑몰 납품요구 중 보안 소프트웨어 분류(43233205)에서 모니터링 업체의 확인 대상 제품만 모은 것이며(분류 전체가 아닙니다), 직접 계약 · 입찰은 포함하지 않습니다. 제조사는 규격명의 둘째 항목이며 금액은 변경 차수를 반영한 값(취소는 0)입니다. 기간은 최초 접수일자 기준이고 "직전 대비"는 바로 앞 같은 길이의 기간과 비교합니다.',
+        note: '시장은 나라장터쇼핑몰 납품요구 중 보안 소프트웨어 분류(43233205)에서 모니터링 업체의 확인 대상 제품만 모은 것이며(분류 전체가 아닙니다), 직접 계약 · 입찰은 포함하지 않습니다. 제조사는 규격명의 둘째 항목이며 금액은 변경 차수를 반영한 값(취소는 0)입니다. 기간은 최초 접수일자 기준입니다.',
       });
       return reply
         .type('text/html; charset=utf-8')

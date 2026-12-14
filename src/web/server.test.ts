@@ -298,13 +298,13 @@ const marketRows = (): MarketRow[] => [
   mRow({ dlvrReqNo: 'A', amount: 600_000_000 }),
   mRow({ dlvrReqNo: 'B', maker: '나일소프트', demanderCode: '222', demanderName: '나 기관', productId: 'P2', productName: '보안소프트웨어, 나일소프트, 제품이', amount: 300_000_000 }),
   mRow({ dlvrReqNo: 'C', maker: '안랩', demanderCode: '333', demanderName: '다 기관', productId: 'P3', productName: '보안소프트웨어, 안랩, 제품삼', amount: 700_000_000 }),
-  // 11월: 스패로우 4억 + 안랩 1억 / 10월: 스패로우 2억 (11월은 끝난 달이라 직전 대비가 나온다)
+  // 11월: 스패로우 4억 + 안랩 1억 / 10월: 스패로우 2억 (11월은 끝난 달이지만 직전 대비는 보여 주지 않는다)
   mRow({ dlvrReqNo: 'N1', receivedDate: '2026-11-10', amount: 400_000_000 }),
   mRow({ dlvrReqNo: 'N2', maker: '안랩', receivedDate: '2026-11-11', amount: 100_000_000 }),
   mRow({ dlvrReqNo: 'O1', receivedDate: '2026-10-10', amount: 200_000_000 }),
 ];
 
-test('시장 통계 화면: 시장 전체 · 스패로우 · 경쟁사 금액과 점유율을 요약 카드로 보여 준다', async () => {
+test('시장 통계 화면: AST 도구 시장 · 스패로우 금액과 점유율 · 순위를 요약 카드로 보여 준다', async () => {
   const { get } = setupM(marketRows());
   const res = await get('/market?view=month&date=2026-12-14');
   assert.equal(res.statusCode, 200);
@@ -312,31 +312,32 @@ test('시장 통계 화면: 시장 전체 · 스패로우 · 경쟁사 금액과
   assert.match(res.headers['content-security-policy'] as string, /default-src 'none'/);
   const body = res.body;
   assert.match(body, /2026-12-01 ~ 2026-12-31/);
-  assert.match(body, /시장 \(확인 대상 제품\)/);
+  assert.match(body, /<div class="stat-title">AST 도구 시장<\/div>/); // 카드 이름(상단 요약이 아니라)
+  assert.equal((body.match(/class="card stat/g) ?? []).length, 3); // 시장 · 스패로우 · 스패로우 순위
+  // 군더더기 문구는 없다: 직전 대비 · 우리 · (확인 대상 제품) · 경쟁사 합 카드
+  assert.doesNotMatch(body, /직전 대비|우리|\(확인 대상 제품\)|경쟁사 \d+곳 합/);
   assert.match(body, /9\.0억원/); // 6억 + 3억 (안랩 7억은 확인 대상 제품이 아니라 제외)
   assert.match(body, /66\.7%/); // 스패로우 점유율 = 6 / 9
   assert.doesNotMatch(body, /16\.0억원/);
-  // 12월은 진행 중(오늘 2026-12-14, 데이터는 어제까지)이라 끝난 달과 단순 비교하지 않는다.
   assert.doesNotMatch(body, /[▲▼]/);
-  assert.match(body, /진행 중인 기간이라 직전 대비는 표시하지 않습니다/);
 });
 
-test('시장 통계 화면: 끝난 기간은 직전 기간 대비 증감을 보여 준다', async () => {
+test('시장 통계 화면: 끝난 기간에도 직전 기간 대비는 보여 주지 않는다', async () => {
   const { get } = setupM(marketRows());
   const body = (await get('/market?view=month&date=2026-11-15')).body;
   assert.match(body, /2026-11-01 ~ 2026-11-30/);
   assert.match(body, /4\.0억원/); // 11월 시장: 스패로우 4억(안랩 1억은 제외)
   assert.match(body, /100\.0%/); // 스패로우 점유율
-  assert.match(body, /▲ 100\.0%/); // 10월(2억) 대비 11월(4억)
-  assert.doesNotMatch(body, /진행 중인 기간이라/);
+  assert.doesNotMatch(body, /직전 대비|[▲▼]/); // 10월(2억)과 비교하지 않는다
 });
 
-test('시장 통계 화면: 경쟁사 비교 표는 모니터링 업체를 금액 큰 순으로 보여 주고 우리 회사를 표시한다', async () => {
+test('시장 통계 화면: 경쟁사 비교 표는 모니터링 업체를 금액 큰 순으로 보여 주고 스패로우 행을 강조한다', async () => {
   const { get } = setupM(marketRows());
   const body = (await get('/market?view=month&date=2026-12-14')).body;
   const section = body.slice(body.indexOf('경쟁사 비교'), body.indexOf('제조사 순위'));
   assert.ok(section.indexOf('스패로우') < section.indexOf('나일소프트'));
   assert.match(section, /<tr class="ours">/);
+  assert.doesNotMatch(section, /우리|직전/);
   assert.match(section, /600,000,000/);
   assert.match(section, /33\.3%/); // 나일소프트 3 / 9
 });
@@ -417,7 +418,7 @@ test('시장 통계 화면: 연 단위 보기는 그 해 전체를 합치고 월
   assert.match(body, /href="\/market\?view=year&amp;date=2026-11-15&amp;company=sparrow"[^>]*>년/);
   assert.match(body, /15\.0억원/); // 10월 2억 + 11월 4억 + 12월 9억 (확인 대상 제품만)
   assert.match(body, /80\.0%/); // 스패로우 12억 / 15억
-  assert.match(body, /진행 중인 기간이라 직전 대비는 표시하지 않습니다/); // 2026년은 오늘(2026-12-14)이 속한 해
+  assert.doesNotMatch(body, /직전 대비/);
   assert.match(body, /2026년 월별 추이/);
   const section = body.slice(body.indexOf('월별 추이'));
   assert.ok(section.indexOf('2026-12') < section.indexOf('2026-11') && section.indexOf('2026-11') < section.indexOf('2026-01'));
@@ -452,15 +453,14 @@ test('시장 통계 화면: 연 단위 월별 추이는 오늘이 속한 달까�
   assert.match(future.body, /수집된 시장 데이터가 없습니다/);
 });
 
-test('시장 통계 화면: 끝난 해는 직전 해 대비 증감을 보여 주고, 다른 화면은 연 단위를 받지 않는다', async () => {
+test('시장 통계 화면: 끝난 해도 직전 해 대비는 없고, 다른 화면은 연 단위를 받지 않는다', async () => {
   const { get } = setupM([
     mRow({ dlvrReqNo: 'Y24', receivedDate: '2024-05-10', amount: 100_000_000 }),
     mRow({ dlvrReqNo: 'Y25', receivedDate: '2025-05-10', amount: 300_000_000 }),
   ]);
   const body = (await get('/market?view=year&date=2025-06-15')).body;
   assert.match(body, /3\.0억원/);
-  assert.match(body, /▲ 200\.0%/); // 2024년 1억 → 2025년 3억
-  assert.doesNotMatch(body, /진행 중인 기간이라/);
+  assert.doesNotMatch(body, /직전 대비|[▲▼]/); // 2024년(1억)과 비교하지 않는다
   assert.equal((await get('/deliveries?view=year')).statusCode, 400);
   assert.equal((await get('/bids?view=year')).statusCode, 400);
 });

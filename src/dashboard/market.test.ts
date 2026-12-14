@@ -59,17 +59,16 @@ test('percent: 소수 첫째 자리까지, 분모가 0이면 0', () => {
   assert.equal(percent(0, 10), 0);
 });
 
-test('compareCompanies: 모니터링 업체별 금액 · 건수 · 시장 점유율 · 직전 기간 대비, 금액 큰 순(같으면 목록 순서)', () => {
+test('compareCompanies: 모니터링 업체별 금액 · 건수 · 시장 점유율, 금액 큰 순(같으면 목록 순서)', () => {
   const now = [
     row({ dlvrReqNo: 'A', maker: '스패로우', amount: 600 }),
     row({ dlvrReqNo: 'B', maker: '에스에스알', amount: 300 }),
     row({ dlvrReqNo: 'C', maker: '안랩', amount: 100 }), // 모니터링 대상이 아닌 제조사: 시장 합계에만 들어간다
   ];
-  const before = [row({ dlvrReqNo: 'Z', maker: '스패로우', amount: 400 }), row({ dlvrReqNo: 'Y', maker: '에스에스알', amount: 0, qty: 0 })];
-  assert.deepEqual(compareCompanies(companies, now, before), [
-    { id: 'sparrow', label: '스패로우', amount: 600, requests: 1, share: 60, prevAmount: 400, change: 50 },
-    { id: 'ssr', label: '에스에스알', amount: 300, requests: 1, share: 30, prevAmount: 0, change: null }, // 직전이 0이면 비교하지 않는다
-    { id: 'redpen', label: '레드펜소프트', amount: 0, requests: 0, share: 0, prevAmount: 0, change: null },
+  assert.deepEqual(compareCompanies(companies, now), [
+    { id: 'sparrow', label: '스패로우', amount: 600, requests: 1, share: 60 },
+    { id: 'ssr', label: '에스에스알', amount: 300, requests: 1, share: 30 },
+    { id: 'redpen', label: '레드펜소프트', amount: 0, requests: 0, share: 0 },
   ]);
 });
 
