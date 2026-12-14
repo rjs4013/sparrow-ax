@@ -356,13 +356,13 @@ test('시장 통계 화면: 시장은 확인 대상 제품만이다 (모니터�
   assert.match(body, /확인 대상 제품/); // 범위 안내
 });
 
-test('시장 통계 화면: 상위 수요기관 · 제품은 고른 업체 기준이고 기본은 스패로우다', async () => {
+test('시장 통계 화면: 상위 수요기관은 고른 업체 기준이고 기본은 스패로우다 (상위 제품 표는 없다)', async () => {
   const { get } = setupM(marketRows());
   const pick = (body: string) => body.slice(body.indexOf('상위 수요기관'), body.indexOf('최근 6개월'));
   const def = pick((await get('/market?view=month&date=2026-12-14')).body);
   assert.match(def, /가 기관/);
-  assert.match(def, /제품일/);
   assert.doesNotMatch(def, /나 기관/);
+  assert.doesNotMatch((await get('/market?view=month&date=2026-12-14')).body, /상위 제품|제품일/);
   const nile = pick((await get('/market?view=month&date=2026-12-14&company=nilesoft')).body);
   assert.match(nile, /나 기관/);
   assert.doesNotMatch(nile, /가 기관/);
@@ -373,7 +373,10 @@ test('시장 통계 화면: 최근 6개월 추이에 월별 시장 금액 · 스
   const { get } = setupM(marketRows());
   const body = (await get('/market?view=month&date=2026-12-14')).body;
   const section = body.slice(body.indexOf('최근 6개월'));
-  for (const month of ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12']) assert.match(section, new RegExp(month), month);
+  // 최신순: 12월이 먼저, 7월이 마지막
+  const at = (m: string) => section.indexOf(m);
+  for (const month of ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12']) assert.ok(at(month) >= 0, month);
+  assert.ok(at('2026-12') < at('2026-11') && at('2026-11') < at('2026-10') && at('2026-10') < at('2026-09') && at('2026-09') < at('2026-08') && at('2026-08') < at('2026-07'));
   assert.match(section, /100\.0%/); // 11월: 스패로우 4억 / 시장 4억(안랩 1억은 확인 대상이 아니라 제외)
   assert.match(section, /2026-12<span class="muted"> \(진행 중\)<\/span>/); // 오늘이 속한 달은 부분 값
   assert.doesNotMatch(section, /2026-11<span/);
@@ -382,14 +385,12 @@ test('시장 통계 화면: 최근 6개월 추이에 월별 시장 금액 · 스
 test('시장 통계 화면: 데이터의 HTML은 이스케이프되고, 데이터가 없으면 안내를 보여 주며, 잘못된 조건은 400이다', async () => {
   // 시장 통계에는 확인 대상 제품(P1)만 나오므로 악성 문자열은 그 제품의 수요기관 · 제품 이름 · 유형에 넣는다.
   const xss = setupM([
-    mRow({ dlvrReqNo: 'X2', demanderName: '<img src=x onerror=alert(2)>', demanderKind: '<b>유형</b>', productName: '<svg onload=alert(3)>' }), // 스패로우의 상위 수요기관 · 제품 카드
+    mRow({ dlvrReqNo: 'X2', demanderName: '<img src=x onerror=alert(2)>', demanderKind: '<b>유형</b>' }), // 스패로우의 상위 수요기관 카드
   ]);
   const body = (await xss.get('/market?view=month&date=2026-12-14')).body;
   assert.doesNotMatch(body, /<img src=x/);
-  assert.doesNotMatch(body, /<svg onload/);
   assert.doesNotMatch(body, /<b>유형/);
   assert.match(body, /&lt;img src=x/); // 수요기관 이름이 실제로 화면에 나왔고 이스케이프되었다
-  assert.match(body, /&lt;svg onload/);
 
   // 업체 표시 이름도 이스케이프된다(설정 값이지만 화면에 그대로 나온다).
   const evil = openDb(':memory:');
@@ -404,7 +405,64 @@ test('시장 통계 화면: 데이터의 HTML은 이스케이프되고, 데이�
   const res = await empty.get('/market?view=month&date=2026-12-14');
   assert.equal(res.statusCode, 200);
   assert.match(res.body, /수집된 시장 데이터가 없습니다/);
-  for (const url of ['/market?view=year', '/market?date=abc', '/market?company=nope']) assert.equal((await empty.get(url)).statusCode, 400, url);
+  for (const url of ['/market?view=decade', '/market?date=abc', '/market?company=nope']) assert.equal((await empty.get(url)).statusCode, 400, url);
+});
+
+test('시장 통계 화면: 연 단위 보기는 그 해 전체를 합치고 월별 추이를 최신순으로 보여 준다', async () => {
+  const { get } = setupM(marketRows());
+  const res = await get('/market?view=year&date=2026-11-15');
+  assert.equal(res.statusCode, 200);
+  const body = res.body;
+  assert.match(body, /2026-01-01 ~ 2026-12-31/);
+  assert.match(body, /href="\/market\?view=year&amp;date=2026-11-15&amp;company=sparrow"[^>]*>년/);
+  assert.match(body, /15\.0억원/); // 10월 2억 + 11월 4억 + 12월 9억 (확인 대상 제품만)
+  assert.match(body, /80\.0%/); // 스패로우 12억 / 15억
+  assert.match(body, /진행 중인 기간이라 직전 대비는 표시하지 않습니다/); // 2026년은 오늘(2026-12-14)이 속한 해
+  assert.match(body, /2026년 월별 추이/);
+  const section = body.slice(body.indexOf('월별 추이'));
+  assert.ok(section.indexOf('2026-12') < section.indexOf('2026-11') && section.indexOf('2026-11') < section.indexOf('2026-01'));
+  assert.doesNotMatch(section, /2025-/); // 그 해의 달만
+  // 연 단위가 없는 다른 화면으로 가는 상단 탭은 월 보기로 바꿔 싣는다(연 단위를 받지 않는 화면이라 400이 나지 않게).
+  assert.match(body, /href="\/deliveries\?view=month&amp;date=2026-11-15"[^>]*>납품요구/);
+  assert.match(body, /href="\/bids\?view=month&amp;date=2026-11-15"[^>]*>입찰공고/);
+  assert.equal((await get('/deliveries?view=month&date=2026-11-15')).statusCode, 200);
+  // 이전 · 다음은 한 해씩
+  assert.match(body, /href="\/market\?view=year&amp;date=2025-01-01&amp;company=sparrow"/);
+  assert.match(body, /href="\/market\?view=year&amp;date=2027-01-01&amp;company=sparrow"/);
+});
+
+test('시장 통계 화면: 연 단위 월별 추이는 오늘이 속한 달까지만, 과거 해는 12개월 전부, 미래 해는 빈 안내다', async () => {
+  const build = (todayIso: string) => {
+    const db = openDb(':memory:');
+    migrate(db);
+    upsertMarket(db, [mRow({ dlvrReqNo: 'A', receivedDate: '2025-03-05' }), mRow({ dlvrReqNo: 'B', receivedDate: '2026-03-05' })], '2026-12-14T00:00:00Z');
+    const app = buildServer({ db, companies: [{ id: 'sparrow', label: '스패로우', productIds: ['P1'] }], today: () => todayIso });
+    return (url: string) => app.inject({ method: 'GET', url });
+  };
+  const months = (body: string) => [...body.slice(body.indexOf('월별 추이')).matchAll(/<td>(\d{4}-\d{2})/g)].map((m) => m[1]);
+  // 오늘이 2026-06-15이면 2026년은 6월까지만, 최신 달부터
+  const midYear = (await build('2026-06-15')('/market?view=year&date=2026-03-01')).body;
+  assert.deepEqual(months(midYear), ['2026-06', '2026-05', '2026-04', '2026-03', '2026-02', '2026-01']);
+  // 지난 해는 12개월 전부(최신 달부터)
+  const past = (await build('2026-06-15')('/market?view=year&date=2025-06-15')).body;
+  assert.deepEqual(months(past), ['2025-12', '2025-11', '2025-10', '2025-09', '2025-08', '2025-07', '2025-06', '2025-05', '2025-04', '2025-03', '2025-02', '2025-01']);
+  // 미래 해: 200이고 데이터 없음 안내, 월 목록이 비어 있다
+  const future = await build('2026-06-15')('/market?view=year&date=2027-01-01');
+  assert.equal(future.statusCode, 200);
+  assert.match(future.body, /수집된 시장 데이터가 없습니다/);
+});
+
+test('시장 통계 화면: 끝난 해는 직전 해 대비 증감을 보여 주고, 다른 화면은 연 단위를 받지 않는다', async () => {
+  const { get } = setupM([
+    mRow({ dlvrReqNo: 'Y24', receivedDate: '2024-05-10', amount: 100_000_000 }),
+    mRow({ dlvrReqNo: 'Y25', receivedDate: '2025-05-10', amount: 300_000_000 }),
+  ]);
+  const body = (await get('/market?view=year&date=2025-06-15')).body;
+  assert.match(body, /3\.0억원/);
+  assert.match(body, /▲ 200\.0%/); // 2024년 1억 → 2025년 3억
+  assert.doesNotMatch(body, /진행 중인 기간이라/);
+  assert.equal((await get('/deliveries?view=year')).statusCode, 400);
+  assert.equal((await get('/bids?view=year')).statusCode, 400);
 });
 
 test('시장 통계 화면: 다른 화면의 탭에 시장 통계 링크가 있고 엑셀 링크는 없다', async () => {

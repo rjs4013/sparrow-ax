@@ -131,21 +131,7 @@ export function topDemanders(rows: MarketRow[], maker: string, n: number): { nam
     .slice(0, n);
 }
 
-// 선택한 제조사의 제품 순위(금액 큰 순). 수량은 취소를 뺀 합이다.
-export function topProducts(rows: MarketRow[], maker: string, n: number): { productId: string; name: string; amount: number; qty: number }[] {
-  const groups = new Map<string, { productId: string; name: string; amount: number; qty: number }>();
-  for (const r of rows) {
-    if (r.maker !== maker) continue;
-    const key = r.productId || r.productName;
-    const g = groups.get(key) ?? { productId: r.productId, name: r.productName, amount: 0, qty: 0 };
-    g.amount += amountOf(r);
-    g.qty += r.qty ?? 0;
-    groups.set(key, g);
-  }
-  return [...groups.values()].sort((a, b) => b.amount - a.amount || byName(a.productId, b.productId)).slice(0, n);
-}
-
-// 월별 시장 금액 · 우리 금액 · 점유율. months는 오래된 달부터.
+// 월별 시장 금액 · 우리 금액 · 점유율. months의 순서를 그대로 쓴다(화면은 최신 달부터 준다).
 export function monthlyShare(months: { month: string; rows: MarketRow[] }[], ourLabel: string): { month: string; market: number; ours: number; share: number }[] {
   return months.map(({ month, rows }) => {
     const market = marketTotals(rows).amount;

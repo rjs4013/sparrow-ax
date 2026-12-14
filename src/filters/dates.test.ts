@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addDays, collectionRange, dayChunks, eachDay, todayKst, monthRanges, periodRange, shiftPeriod } from './dates.ts';
+import { addDays, collectionRange, dayChunks, eachDay, todayKst, monthRanges, periodRange, shiftPeriod, shiftYear, yearRange } from './dates.ts';
 
 test('마지막 성공일 다음 날부터 어제까지: 월요일 실행은 주말을 포함한다', () => {
   // 2026-10-23(금) 성공, 2026-10-26(월) 실행
@@ -57,6 +57,14 @@ test('마지막 성공일이 오늘보다 미래면 "수집할 날 없음"이 �
   assert.throws(() => collectionRange('2026-10-29', '2026-10-28'), /미래/);
   assert.throws(() => collectionRange('2027-01-01', '2026-10-28'), /미래/);
   assert.equal(collectionRange('2026-10-28', '2026-10-28'), null); // 오늘과 같으면 조용히 없음
+});
+
+test('yearRange · shiftYear: 연은 1월 1일 ~ 12월 31일이고 한 해씩 이동한다 (시장 통계의 연 단위 보기)', () => {
+  assert.deepEqual(yearRange('2026-06-15'), { from: '2026-01-01', to: '2026-12-31' });
+  assert.deepEqual(yearRange('2028-02-29'), { from: '2028-01-01', to: '2028-12-31' });
+  assert.equal(shiftYear('2026-06-15', -1), '2025-01-01');
+  assert.equal(shiftYear('2026-06-15', 1), '2027-01-01');
+  assert.equal(shiftYear('2026-01-01', -1), '2025-01-01');
 });
 
 test('dayChunks는 기간을 최대 N일 조각으로 나눈다 (계약 체결일자 검색의 7일 상한 대응)', () => {
