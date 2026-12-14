@@ -22,7 +22,8 @@ const format = (message: string): never => {
 };
 
 // 접수일자 구간(달력 월 단위) + 품명 필터로 납품요구 물품 행을 받아 우리 업체 · 분류번호 것만 저장 행으로 바꾼다.
-// 업체는 상호 정확 일치, 분류번호는 8자리 정확 일치, 식별번호는 표시만 한다(목록 밖이어도 저장).
+// 업체는 규격명의 제조사(표시 이름 정확 일치)를 먼저 보고, 없으면 판매 업체 상호 정확 일치로 판정한다(재판매 건도 제조사 실적이다, 판매 업체명은 그대로 저장).
+// 분류번호는 8자리 정확 일치, 식별번호는 표시만 한다(목록 밖이어도 저장).
 export async function collectDeliveries(
   deps: { fetchPage: FetchPage; matcher: Matcher; log?: (message: string) => void },
   range: { from: IsoDate; to: IsoDate },
@@ -47,7 +48,7 @@ export async function collectDeliveries(
       seen.add(key);
       stats.fetched++;
 
-      const companyId = matcher.matchCompany(field(it, 'corpNm'));
+      const companyId = matcher.matchManufacturer(field(it, 'prdctIdntNoNm')) ?? matcher.matchCompany(field(it, 'corpNm'));
       if (companyId === undefined) continue;
       stats.companyMatched++;
       if (!matcher.isMonitoredCategory(field(it, 'prdctClsfcNo'))) {

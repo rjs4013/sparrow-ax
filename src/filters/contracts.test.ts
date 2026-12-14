@@ -24,6 +24,17 @@ const rec = (over: Partial<ContractRecord> = {}): ContractRecord => ({
   categoryCode: CAT, companyName: '주식회사 에이', productId: '33333333', ...over,
 });
 
+test('제조사 판정: 규격명 "품명, 제조사, 제품명, …"의 둘째 항목이 업체 표시 이름과 정확히 같을 때만 그 업체다', () => {
+  assert.equal(matcher.matchManufacturer('보안소프트웨어, 에이, 제품 V1.0, 서버보안솔루션, 1Server'), 'a');
+  assert.equal(matcher.matchManufacturer('보안소프트웨어,비,제품'), 'b'); // 쉼표 뒤 공백이 없어도
+  assert.equal(matcher.matchManufacturer('보안소프트웨어, 에이스, 제품'), undefined); // 포함 관계는 제외
+  assert.equal(matcher.matchManufacturer('에이, 제품, 설명'), undefined); // 둘째 항목이 아니면 제외(첫 항목은 품명 자리)
+  assert.equal(matcher.matchManufacturer('보안소프트웨어, 제품, 에이'), undefined);
+  assert.equal(matcher.matchManufacturer('보안소프트웨어'), undefined);
+  assert.equal(matcher.matchManufacturer('보안소프트웨어, , 제품'), undefined); // 둘째 항목이 비면 제외
+  assert.equal(matcher.matchManufacturer(''), undefined);
+});
+
 test('분류번호가 보안소프트웨어가 아니면, 업체명이 맞아도 제외한다 (1차)', () => {
   assert.deepEqual(matcher.classify(rec({ categoryCode: '43233206' })), { pass: false, rejected: 'category' });
   // 이전에 쓰던 10자리 표기는 API의 8자리와 일치하지 않으므로 통과시키지 않는다.

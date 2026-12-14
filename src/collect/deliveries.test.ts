@@ -72,6 +72,22 @@ test('우리 업체(상호 정확 일치) 행만 저장 행으로 바꾼다', as
   assert.deepEqual(stats, { fetched: 2, companyMatched: 1, categoryMismatch: 0 });
 });
 
+test('판매 업체가 달라도 규격명의 제조사가 우리 업체면 그 업체 실적이다 (판매 업체명은 그대로 저장)', async () => {
+  const spec = (maker: string) => `보안소프트웨어, ${maker}, XSCAN Server Runtime V1.0, 서버보안SBOM솔루션, 1Server`;
+  const client = fakeClient([page([
+    item({ prdctSno: '1', corpNm: '소프트캠프 주식회사', prdctIdntNoNm: spec('에이') }), // 재판매: 제조사만 우리 업체
+    item({ prdctSno: '2', corpNm: '주식회사 에이', prdctIdntNoNm: spec('비') }), // 제조사가 우선: 판매 업체는 에이여도 비의 제품
+    item({ prdctSno: '3', corpNm: '주식회사 에이', prdctIdntNoNm: '웹방화벽' }), // 규격명에 제조사 형식이 없으면 판매 업체명으로 판정
+    item({ prdctSno: '4', corpNm: '소프트캠프 주식회사', prdctIdntNoNm: spec('다른제조사') }), // 둘 다 우리 업체가 아니다
+    item({ prdctSno: '5', corpNm: '소프트캠프 주식회사', prdctIdntNoNm: spec('에이'), prdctClsfcNo: '43211503' }), // 제조사가 맞아도 분류번호가 다르면 제외
+  ])]);
+  const { rows, stats } = await collect(client);
+  assert.deepEqual(rows.map((r) => [r.prdctSno, r.companyId, r.companyName]), [
+    ['1', 'a', '소프트캠프 주식회사'], ['2', 'b', '주식회사 에이'], ['3', 'a', '주식회사 에이'],
+  ]);
+  assert.deepEqual(stats, { fetched: 5, companyMatched: 4, categoryMismatch: 1 });
+});
+
 test('분류번호가 보안 소프트웨어가 아니면 건너뛰고 건수에 센다', async () => {
   const client = fakeClient([page([item({ prdctClsfcNo: '43211503' })])]);
   const { rows, stats } = await collect(client);

@@ -86,6 +86,15 @@ export function groupDeliveries(rows: DeliveryRow[]): DeliveryRow[][] {
   return [...groups.values()];
 }
 
+// 판매 업체명에서 법인 표기와 공백을 뺀다("(주)나일소프트", "코드마인드 주식회사" → "나일소프트", "코드마인드").
+const strip = (name: string): string => name.replace(/\(주\)|주식회사|\s/g, '');
+
+// 판매 업체가 제조사(업체 표시 이름)와 다르면 재판매다(예: 레드펜소프트 제품을 소프트캠프가 판매).
+export const isResale = (r: Pick<DeliveryRow, 'companyName'>, label: string): boolean => strip(r.companyName) !== strip(label);
+
+// 화면 · 엑셀의 제조사 칸: 재판매면 제조사 표시 이름, 직접 판매면 지금까지처럼 등록 상호.
+export const makerName = (r: Pick<DeliveryRow, 'companyName'>, label: string): string => (isResale(r, label) ? label : r.companyName);
+
 const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
 
 // 납품요구 물품 행을 최근 접수일자 순으로. (납품요구번호, 물품순번, 업체)마다 한 행만 돌려주며,

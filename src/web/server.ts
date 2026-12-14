@@ -4,7 +4,7 @@ import { trendBuckets } from '../dashboard/stats.ts';
 import { firstAwardDate, listAwards, type AwardView } from '../db/awards.ts';
 import { firstNoticeDate, listBids, type BidRow } from '../db/bids.ts';
 import { lastRunByKind, type RunKind, type RunRecord } from '../db/contracts.ts';
-import { groupDeliveries, listDeliveries, type DeliveryRow } from '../db/deliveries.ts';
+import { groupDeliveries, isResale, listDeliveries, makerName, type DeliveryRow } from '../db/deliveries.ts';
 import { buildWorkbook, exportFileName } from '../export/excel.ts';
 import { addDays, periodRange, shiftPeriod, todayKst, type PeriodView } from '../filters/dates.ts';
 import { dashboardHtml, TREND_COUNT, type DashItem } from './dashboard.ts';
@@ -161,22 +161,24 @@ ${s.after ?? ''}
 }
 
 // 같은 접수일자 · 업체 · 수요기관의 물품(User · Server처럼 나뉜 품목)은 한 묶음으로 보인다(묶는 기준은 groupDeliveries).
-// 접수일자 · 업체 · 수요기관 칸은 묶음에 한 번만 나오고(rowspan), 물품 · 수량 · 단가 · 금액 · 납품요구는 물품마다 따로 나온다.
-function deliveriesBody(rows: DeliveryRow[]): string {
+// 접수일자 · 업체(제조사) · 수요기관 칸은 묶음에 한 번만 나오고(rowspan), 물품 · 수량 · 단가 · 금액 · 납품요구(재판매면 판매 업체)는 물품마다 따로 나온다.
+function deliveriesBody(rows: DeliveryRow[], labels: Map<string, string>): string {
   if (rows.length === 0) return '<div class="empty muted">해당 기간에 수집된 납품요구가 없습니다.</div>';
   const body = groupDeliveries(rows)
     .map((group) => {
       const first = group[0] as DeliveryRow;
+      const label = (r: DeliveryRow): string => labels.get(r.companyId) ?? r.companyName;
       const span = group.length > 1 ? ` rowspan="${group.length}"` : '';
       return `<tbody class="grp">${group
         .map((r, i) => {
           // 변경 차수에서 수량이 0이 되면 취소다(실측: 변경 1차에서 수량 0 · 금액 0 · 증감 음수).
           const flags = `${r.finalYn ? '' : '<span class="chip warn">최종 아님</span>'}${r.chgOrd > 0 ? `<span class="chip">변경 ${r.chgOrd}차</span>` : ''}${r.chgOrd > 0 && r.qty === 0 ? '<span class="chip warn">취소(수량 0)</span>' : ''}`;
+          const resale = isResale(r, label(r)) ? `<div class="muted">판매: ${esc(r.companyName)}</div>` : '';
           const product = `${idChips(r.productId !== '', r.verified, r.idConflict)}<div class="muted">${esc(r.productId)}${r.productName ? ` ${esc(r.productName)}` : ''}</div>`;
           const head = i === 0
-            ? `<td${span}>${esc(first.receivedDate)}</td><td${span}>${esc(first.companyName)}</td><td${span}>${esc(first.demanderName)}<div class="muted">${esc(first.demanderKind)}${first.demanderCode ? ` · ${esc(first.demanderCode)}` : ''}</div></td>`
+            ? `<td${span}>${esc(first.receivedDate)}</td><td${span}>${esc(makerName(first, label(first)))}</td><td${span}>${esc(first.demanderName)}<div class="muted">${esc(first.demanderKind)}${first.demanderCode ? ` · ${esc(first.demanderCode)}` : ''}</div></td>`
             : '';
-          return `<tr>${head}<td>${product}</td><td class="num">${r.qty === null ? '-' : won(r.qty)}</td><td class="num">${won(r.unitPrice)}</td><td class="num">${won(r.amount)}</td><td>${esc(r.contractStyle)}<div class="muted">${esc(r.dlvrReqNo)}</div>${flags}</td></tr>`;
+          return `<tr>${head}<td>${product}</td><td class="num">${r.qty === null ? '-' : won(r.qty)}</td><td class="num">${won(r.unitPrice)}</td><td class="num">${won(r.amount)}</td><td>${esc(r.contractStyle)}<div class="muted">${esc(r.dlvrReqNo)}</div>${resale}${flags}</td></tr>`;
         })
         .join('')}</tbody>`;
     })
@@ -252,7 +254,7 @@ export function buildServer(opts: ServerOptions = {}) {
       const month = range.from.slice(0, 7);
       const filter = { ...range, ...(cond.company === '' ? {} : { companyId: cond.company }) };
       const label = cond.company === '' ? null : (companies.find((c) => c.id === cond.company)?.label ?? cond.company);
-      const file = await buildWorkbook({ month, companyLabel: label, deliveries: listDeliveries(db, filter) });
+      const file = await buildWorkbook({ month, companyLabel: label, companyLabels: Object.fromEntries(companies.map((c) => [c.id, c.label])), deliveries: listDeliveries(db, filter) });
       return reply
         .type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
         .header('content-disposition', `attachment; filename="export_${month}.xlsx"; filename*=UTF-8''${encodeRfc5987(exportFileName(month, label))}`)
@@ -342,7 +344,7 @@ export function buildServer(opts: ServerOptions = {}) {
       const requests = new Set(rows.map((r) => r.dlvrReqNo)).size;
       const demanders = new Set(rows.map((r) => r.demanderCode || r.demanderName)).size;
       const html = shell({
-        ...base, title: '납품요구', summary: `${rows.length}행 · 납품요구 ${requests}건 · 수요기관 ${demanders}곳 · 합계 ${won(total)}원`, body: deliveriesBody(rows),
+        ...base, title: '납품요구', summary: `${rows.length}행 · 납품요구 ${requests}건 · 수요기관 ${demanders}곳 · 합계 ${won(total)}원`, body: deliveriesBody(rows, new Map(companies.map((c) => [c.id, c.label]))),
         note: '납품요구 접수일자 기준이며 한 행이 물품 하나입니다(같은 접수일자 · 업체 · 수요기관의 물품은 한 묶음으로 묶어 보여 주고, 수량 · 단가 · 금액은 물품마다 따로 나옵니다). 변경 차수가 있는 납품요구는 최초 접수일자 기간에 최신 차수의 수량 · 금액으로 보여 줍니다(취소는 수량 0). 나라장터쇼핑몰의 납품요구 정보입니다.',
       });
       return reply

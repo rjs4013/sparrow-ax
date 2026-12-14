@@ -42,6 +42,8 @@ export type Classification =
 export interface Matcher {
   // 업체(기본 조회 응답)와 분류번호 · 식별번호(세부 조회 응답)는 서로 다른 오퍼레이션에 있어 따로 판정할 수 있다.
   matchCompany(name: string): string | undefined;
+  // 규격명("품명, 제조사, 제품명, …")의 둘째 항목이 업체 표시 이름과 정확히 같으면 그 업체(제조사 기준, 판매 업체가 달라도 된다).
+  matchManufacturer(spec: string): string | undefined;
   isMonitoredCategory(code: string): boolean;
   checkProduct(companyId: string, productId: string): { verified: boolean; idConflict: boolean };
   classify(record: ContractRecord): Classification;
@@ -126,10 +128,12 @@ export function createMatcher(config: MonitoringConfig): Matcher {
   const conflicts = new Set(conflictIds);
 
   const byId = new Map(config.companies.map((c) => [c.id, c]));
+  const byLabel = new Map(config.companies.map((c) => [c.label, c.id]));
 
   const matcher: Matcher = {
     conflictIds,
     matchCompany: (name) => byName.get(name.trim())?.id,
+    matchManufacturer: (spec) => byLabel.get((spec.split(',')[1] ?? '').trim()),
     isMonitoredCategory: (code) => categories.has(code),
     checkProduct(companyId, productId) {
       const company = byId.get(companyId);

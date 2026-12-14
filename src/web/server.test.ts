@@ -188,6 +188,21 @@ test('납품요구 화면: 묶음 안에서 표시(취소 · 변경 차수 · �
   assert.equal((groups.find((g) => g.includes('제품삼'))!.match(/<tr>/g) ?? []).length, 2);
 });
 
+test('납품요구 화면: 재판매 건은 제조사 이름을 업체로 보이고 판매 업체를 따로 적는다 (직접 판매는 그대로)', async () => {
+  const { get } = setupD([
+    dRow({ dlvrReqNo: 'R1', companyName: '소프트캠프 주식회사', productName: 'XSCAN', demanderCode: '111', demanderName: '가 기관' }),
+    dRow({ dlvrReqNo: 'R2', companyName: '(주)나일소프트', productName: '웹방화벽', demanderCode: '222', demanderName: '나 기관' }),
+  ]);
+  const body = (await get('/deliveries?view=month&date=2026-06-15')).body;
+  const groups = body.split('<tbody class="grp">').slice(1).map((g) => g.split('</tbody>')[0] as string);
+  const resale = groups.find((g) => g.includes('XSCAN'))!;
+  const direct = groups.find((g) => g.includes('웹방화벽'))!;
+  assert.match(resale, /<td>나일소프트<\/td>/); // 제조사 표시 이름
+  assert.match(resale, /판매: 소프트캠프 주식회사/);
+  assert.match(direct, /<td>\(주\)나일소프트<\/td>/);
+  assert.doesNotMatch(direct, /판매:/);
+});
+
 test('납품요구 화면: 확인 대상 · 목록 밖 · 대조 필요 · 최종 아님 · 변경 차수 표시', async () => {
   const { get } = setupD([
     dRow({ dlvrReqNo: 'V', verified: true }),
