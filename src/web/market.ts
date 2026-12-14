@@ -50,7 +50,7 @@ function kpis(input: MarketInput, ourLabel: string, ourRank: number | null): str
   const card = (title: string, value: string, sub: string, cls = ''): string =>
     `<div class="card stat${cls}"><div class="stat-title">${esc(title)}</div><div class="stat-value">${value}</div><div class="stat-sub">${sub}</div></div>`;
   return `<div class="grid stats">
-${card('시장 전체', esc(brief(total.amount)), `납품요구 ${won(total.requests)}건 · 직전 대비 ${arrow(change(total.amount, prevTotal.amount))}`)}
+${card('시장 (확인 대상 제품)', esc(brief(total.amount)), `납품요구 ${won(total.requests)}건 · 직전 대비 ${arrow(change(total.amount, prevTotal.amount))}`)}
 ${card(`${ourLabel} (우리)`, esc(brief(ours?.amount ?? 0)), `점유율 ${(ours?.share ?? 0).toFixed(1)}% · 직전 대비 ${arrow(ours?.change ?? null)}`, ' ours')}
 ${card(`경쟁사 ${rivals.length}곳 합`, esc(brief(rivalAmount)), `점유율 ${percent(rivalAmount, total.amount).toFixed(1)}% · 직전 대비 ${arrow(change(rivalAmount, rivalPrev))}`)}
 ${card(`${ourLabel} 시장 순위`, ourRank === null ? '-' : `${ourRank}위`, '제조사 기준 금액 순위')}
@@ -68,15 +68,15 @@ function comparison(input: MarketInput): string {
 
 function rankingCard(input: MarketInput): string {
   const r = ranking(input.rows, input.companies, RANK_TOP, input.ourId);
-  if (r.rows.length === 0) return `<div class="card"><h2>제조사 순위 (시장 전체)</h2>${empty('선택 기간에 수집된 시장 데이터가 없습니다.')}</div>`;
+  if (r.rows.length === 0) return `<div class="card"><h2>제조사 순위 (확인 대상 제품 기준)</h2>${empty('선택 기간에 수집된 시장 데이터가 없습니다.')}</div>`;
   const max = Math.max(0, ...r.rows.map((x) => x.share));
   const tag = (x: { monitored: boolean; ours: boolean }): string => (x.ours ? '<span class="chip ok">우리</span>' : x.monitored ? '<span class="chip">모니터링</span>' : '<span class="chip warn">새 경쟁사 후보</span>');
   const rows = r.rows
     .map((x, i) => `<tr${x.ours ? ' class="ours"' : ''}><td class="num">${i + 1}</td><td>${esc(x.maker)} ${tag(x)}</td><td class="num">${won(x.amount)}</td>${shareCell(x.share, max)}<td class="num">${won(x.requests)}</td></tr>`)
     .join('');
   const rest = r.rest.makers === 0 ? '' : `<tr><td></td><td class="muted">나머지 ${r.rest.makers}곳</td><td class="num">${won(r.rest.amount)}</td><td class="share"><span>${r.rest.share.toFixed(1)}%</span></td><td></td></tr>`;
-  return `<div class="card"><h2>제조사 순위 (시장 전체)</h2><div class="tablewrap"><table class="compact"><thead><tr><th class="num">#</th><th>제조사</th><th class="num">금액(원)</th><th>시장 점유율</th><th class="num">납품요구</th></tr></thead><tbody>${rows}${rest}</tbody></table></div>
-<p class="muted">모니터링 대상이 아닌 제조사가 상위에 있으면 "새 경쟁사 후보"로 표시합니다.</p>${BAR_NOTE}</div>`;
+  return `<div class="card"><h2>제조사 순위 (확인 대상 제품 기준)</h2><div class="tablewrap"><table class="compact"><thead><tr><th class="num">#</th><th>제조사</th><th class="num">금액(원)</th><th>시장 점유율</th><th class="num">납품요구</th></tr></thead><tbody>${rows}${rest}</tbody></table></div>
+${BAR_NOTE}</div>`;
 }
 
 function topCards(input: MarketInput, label: string): string {
@@ -109,7 +109,7 @@ export function marketBody(source: MarketInput): { summary: string; body: string
   const total = marketTotals(input.rows);
   const ourLabel = input.companies.find((c) => c.id === input.ourId)?.label ?? '';
   const selected = input.companies.find((c) => c.id === input.selectedId)?.label ?? ourLabel;
-  const summary = `시장 ${brief(total.amount)} · 납품요구 ${won(total.requests)}건`;
+  const summary = `확인 대상 제품 시장 ${brief(total.amount)} · 납품요구 ${won(total.requests)}건`;
   if (input.rows.length === 0 && input.previous.length === 0 && input.months.every((m) => m.rows.length === 0)) {
     return { summary, body: empty('수집된 시장 데이터가 없습니다. 납품요구를 수집하면 채워집니다.') };
   }

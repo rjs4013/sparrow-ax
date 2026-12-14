@@ -6,10 +6,19 @@ import type { MarketRow } from '../db/market.ts';
 export interface Company {
   id: string;
   label: string;
+  // 확인 대상 제품(설정의 제품 식별번호 목록). 시장 통계는 이 제품만 대상으로 한다.
+  productIds?: string[];
 }
 
 // 우리 회사(스패로우)의 업체 id. 화면에서 강조하고 상위 수요기관 · 제품의 기본 대상이다.
 export const OUR_COMPANY_ID = 'sparrow';
+
+// 시장 통계의 대상: 제조사가 모니터링 업체이고 그 업체의 확인 대상 제품 목록에 있는 행만 남긴다.
+// 보안 소프트웨어 분류 전체(안랩 등 다른 제조사 · 목록 밖 제품)는 우리가 비교하려는 시장이 아니라 제외한다(사람 결정, 2026-12-14).
+export function confirmedOnly(rows: MarketRow[], companies: Company[]): MarketRow[] {
+  const byLabel = new Map(companies.map((c) => [c.label, new Set(c.productIds ?? [])]));
+  return rows.filter((r) => byLabel.get(r.maker)?.has(r.productId) === true);
+}
 
 const UNKNOWN_MAKER = '(제조사 미상)';
 

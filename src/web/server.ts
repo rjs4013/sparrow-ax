@@ -1,10 +1,11 @@
+import { readFileSync } from 'node:fs';
 import Fastify from 'fastify';
 import type { DatabaseSync } from 'node:sqlite';
 import { trendBuckets } from '../dashboard/stats.ts';
 import { firstAwardDate, listAwards, type AwardView } from '../db/awards.ts';
 import { firstNoticeDate, listBids, type BidRow } from '../db/bids.ts';
 import { lastRunByKind, type RunKind, type RunRecord } from '../db/contracts.ts';
-import { OUR_COMPANY_ID } from '../dashboard/market.ts';
+import { confirmedOnly, OUR_COMPANY_ID } from '../dashboard/market.ts';
 import { groupDeliveries, isResale, listDeliveries, makerName, type DeliveryRow } from '../db/deliveries.ts';
 import { listMarket } from '../db/market.ts';
 import { buildWorkbook, exportFileName } from '../export/excel.ts';
@@ -16,7 +17,8 @@ import { esc, won } from './html.ts';
 export interface ServerOptions {
   db?: DatabaseSync;
   // 업체 선택 목록(설정의 id · 표시 이름).
-  companies?: { id: string; label: string }[];
+  // productIds: 확인 대상 제품(설정의 제품 식별번호). 시장 통계가 이 제품만 대상으로 한다.
+  companies?: { id: string; label: string; productIds?: string[] }[];
   today?: () => string;
   // 입찰공고 화면의 키워드 선택지(설정의 필터 키워드).
   keywords?: string[];
@@ -37,7 +39,7 @@ const CSS = `
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.55 "Pretendard","Noto Sans KR","Malgun Gothic","Apple SD Gothic Neo",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
 main{max-width:1240px;margin:0 auto;padding:24px 20px 56px}h2{font-size:15px;font-weight:700;letter-spacing:-.01em;margin:0 0 10px}
 h1{display:flex;align-items:center;gap:10px;font-size:20px;font-weight:700;letter-spacing:-.02em;margin:0 0 14px}
-h1::before{content:"S";display:inline-grid;place-items:center;width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,var(--accent),var(--ours));color:#fff;font-size:16px;font-weight:800}
+.logo{display:block;height:24px;width:auto}h1 span{padding-left:12px;border-left:1px solid var(--line)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin-bottom:14px;box-shadow:var(--shadow)}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.grow{flex:1}.muted{color:var(--muted)}
 .pages{gap:2px;margin:0 0 16px;border-bottom:1px solid var(--line)}
@@ -64,6 +66,11 @@ td.share{min-width:150px}td.share span{display:block;font-size:12px}
 tbody.grp tr:last-child td{border-bottom:2px solid var(--line)}table.compact{min-width:0}.bar{height:6px;border-radius:999px;background:linear-gradient(90deg,var(--accent),var(--ours));opacity:.85;margin-top:4px}td.heat{min-width:48px}.up{color:var(--ok);font-weight:600}.down{color:var(--bad);font-weight:600}
 @media (max-width:640px){main{padding:14px 12px 40px}h1{font-size:18px}.stat-value{font-size:24px}.pages a{padding:8px 12px}.grid{grid-template-columns:1fr}}
 `;
+
+const LOGO = readFileSync(new URL('./assets/sparrow-logo.png', import.meta.url));
+
+// 머리글: 회사 로고(같은 출처의 정적 파일)와 화면 이름.
+const HEADER = '<h1><img class="logo" src="/assets/sparrow-logo.png" alt="SPARROW"><span>경쟁사 모니터링</span></h1>';
 
 type Page = 'deliveries' | 'market' | 'bids';
 const PATH: Record<Page, string> = { deliveries: '/deliveries', market: '/market', bids: '/bids' };
@@ -117,7 +124,7 @@ function adminPage(runs: Partial<Record<RunKind, RunRecord>>): string {
   }).join('');
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>경쟁사 모니터링 · 관리</title><style>${CSS}</style></head><body><main>
-<h1>경쟁사 모니터링</h1>
+${HEADER}
 <div class="pages row">${pagesBar(null, (p) => PATH[p])}</div>
 <p class="muted">마지막 수집 상태입니다. 수집은 명령(<code>npm run collect -- --mode …</code>)으로 실행하고, 결과가 여기에 기록됩니다.</p>
 ${groups}
@@ -163,7 +170,7 @@ function shell(s: Shell): string {
     .map((c) => `<option value="${esc(c.id)}"${c.id === company ? ' selected' : ''}>${esc(c.label)}</option>`).join('');
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>경쟁사 모니터링 · ${esc(s.title)}</title><style>${CSS}</style></head><body><main>
-<h1>경쟁사 모니터링</h1>
+${HEADER}
 <div class="pages row">${pages}</div>
 <div class="card"><form method="get" action="${PATH[page]}" class="row"><input type="hidden" name="view" value="${view}"><input type="hidden" name="date" value="${esc(date)}">
 <span class="tabs row">${tabs}</span>
@@ -242,11 +249,15 @@ export function buildServer(opts: ServerOptions = {}) {
   const app = Fastify({ logger: false });
   app.get('/health', async () => ({ status: 'ok' }));
 
+  // 로고: 고정된 파일 하나만 제공한다(경로 입력을 받지 않는다).
+  app.get('/assets/sparrow-logo.png', async (_req, reply) =>
+    reply.type('image/png').header('x-content-type-options', 'nosniff').header('cache-control', 'public, max-age=86400').send(LOGO));
+
   const { db } = opts;
   if (db) {
     const companies = opts.companies ?? [];
     const today = opts.today ?? todayKst;
-    const CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
+    const CSP = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
     const BAD = '잘못된 조회 조건입니다 (view: day|week|month, date: YYYY-MM-DD, company: 목록의 id)';
     // 화면 · 엑셀이 같이 쓰는 조회 조건 검증. 잘못되면 null.
@@ -353,19 +364,21 @@ export function buildServer(opts: ServerOptions = {}) {
       if (!cond || (selectedId !== '' && !companies.some((c) => c.id === selectedId))) return reply.code(400).type('text/plain; charset=utf-8').send(BAD);
       const { view, date } = cond;
       const range = periodRange(view, date);
-      const rows = listMarket(db, range);
-      const previous = listMarket(db, periodRange(view, shiftPeriod(view, date, -1)));
+      // 시장은 확인 대상 제품만이다(보안 소프트웨어 분류 전체가 아니다).
+      const load = (r: { from: string; to: string }) => confirmedOnly(listMarket(db, r), companies);
+      const rows = load(range);
+      const previous = load(periodRange(view, shiftPeriod(view, date, -1)));
       // 최근 6개월(고른 날짜가 속한 달까지), 오래된 달부터.
       const months: { month: string; rows: ReturnType<typeof listMarket> }[] = [];
       for (let d = date, i = 0; i < 6; i++, d = shiftPeriod('month', d, -1)) {
         const r = periodRange('month', d);
-        months.unshift({ month: r.from.slice(0, 7), rows: listMarket(db, r) });
+        months.unshift({ month: r.from.slice(0, 7), rows: load(r) });
       }
       const { summary, body } = marketBody({ rows, previous, months, companies, ourId, selectedId, inProgress: range.to >= today(), todayMonth: today().slice(0, 7) });
       const controls = `<select name="company" aria-label="업체">${companies.map((c) => `<option value="${esc(c.id)}"${c.id === selectedId ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`;
       const html = shell({
         page: 'market', view, date, company: '', companies: [], range, title: '시장 통계', summary, body, bare: true, controls, extra: { company: selectedId },
-        note: '시장은 나라장터쇼핑몰 납품요구 중 보안 소프트웨어 분류(43233205) 전체이고, 직접 계약 · 입찰은 포함하지 않습니다. 제조사는 규격명의 둘째 항목이며 금액은 변경 차수를 반영한 값(취소는 0)입니다. 기간은 최초 접수일자 기준이고 "직전 대비"는 바로 앞 같은 길이의 기간과 비교합니다.',
+        note: '시장은 나라장터쇼핑몰 납품요구 중 보안 소프트웨어 분류(43233205)에서 모니터링 업체의 확인 대상 제품만 모은 것이며(분류 전체가 아닙니다), 직접 계약 · 입찰은 포함하지 않습니다. 제조사는 규격명의 둘째 항목이며 금액은 변경 차수를 반영한 값(취소는 0)입니다. 기간은 최초 접수일자 기준이고 "직전 대비"는 바로 앞 같은 길이의 기간과 비교합니다.',
       });
       return reply
         .type('text/html; charset=utf-8')

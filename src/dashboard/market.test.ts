@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { MarketRow } from '../db/market.ts';
-import { compareCompanies, makerStats, marketTotals, monthlyShare, percent, ranking, topDemanders, topProducts } from './market.ts';
+import { compareCompanies, confirmedOnly, makerStats, marketTotals, monthlyShare, percent, ranking, topDemanders, topProducts } from './market.ts';
 
 const row = (over: Partial<MarketRow> = {}): MarketRow => ({
   dlvrReqNo: 'R1', chgOrd: 0, prdctSno: '1', corpName: '판매사', maker: '스패로우', receivedDate: '2026-12-01',
@@ -9,6 +9,26 @@ const row = (over: Partial<MarketRow> = {}): MarketRow => ({
   qty: 1, amount: 1000, finalYn: true, ...over,
 });
 const companies = [{ id: 'sparrow', label: '스패로우' }, { id: 'ssr', label: '에스에스알' }, { id: 'redpen', label: '레드펜소프트' }];
+
+test('confirmedOnly: 제조사 업체의 확인 대상 제품 목록에 있는 행만 남긴다 (다른 제조사 · 목록 밖 제품 · 다른 업체의 목록에만 있는 제품은 제외)', () => {
+  const list = [
+    { id: 'sparrow', label: '스패로우', productIds: ['P1', 'P9'] },
+    { id: 'ssr', label: '에스에스알', productIds: ['P2', 'P9'] }, // P9는 두 업체의 목록에 모두 있다(대조 필요 제품)
+    { id: 'redpen', label: '레드펜소프트', productIds: [] },
+  ];
+  const rows = [
+    row({ dlvrReqNo: 'A', maker: '스패로우', productId: 'P1' }), // 확인 대상
+    row({ dlvrReqNo: 'B', maker: '스패로우', productId: 'P2' }), // 에스에스알 목록의 제품이 스패로우 제조사로 나옴: 스패로우 목록에 없다
+    row({ dlvrReqNo: 'C', maker: '스패로우', productId: 'NEW' }), // 목록 밖(신제품)
+    row({ dlvrReqNo: 'D', maker: '안랩', productId: 'P1' }), // 모니터링 업체가 아닌 제조사
+    row({ dlvrReqNo: 'E', maker: '에스에스알', productId: 'P9' }), // 공용 번호: 제조사 업체의 목록에 있으면 확인 대상
+    row({ dlvrReqNo: 'F', maker: '레드펜소프트', productId: 'X' }), // 목록이 비어 있다
+  ];
+  assert.deepEqual(confirmedOnly(rows, list).map((r) => r.dlvrReqNo), ['A', 'E']);
+  // 업체에 제품 목록이 없으면(설정하지 않으면) 아무것도 확인 대상이 아니다.
+  assert.deepEqual(confirmedOnly(rows, [{ id: 'sparrow', label: '스패로우' }]), []);
+  assert.deepEqual(confirmedOnly([], list), []);
+});
 
 test('makerStats: 제조사별 금액 합 · 납품요구 건수(금액이 있는 요구만), 금액 큰 순, 같으면 이름순', () => {
   const stats = makerStats([
