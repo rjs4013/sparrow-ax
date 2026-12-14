@@ -50,16 +50,44 @@ test('금액이 없으면 빈 셀이고, 데이터가 없어도 머리글 행은
   assert.equal(empty.getWorksheet('납품요구')!.rowCount, 1);
 });
 
-test('주어진 순서를 그대로 쓰고, 수식처럼 보이는 외부 값도 문자열로 저장한다', async () => {
+test('서로 다른 묶음은 주어진 순서를 그대로 쓰고, 수식처럼 보이는 외부 값도 문자열로 저장한다', async () => {
   const wb = await read(await buildWorkbook({
     ...input,
-    deliveries: [delivery({ demanderName: '=1+1', requestName: '+SUM(A1)' }), delivery({ dlvrReqNo: 'B', demanderName: '두번째' })],
+    deliveries: [delivery({ demanderName: '=1+1', requestName: '+SUM(A1)' }), delivery({ dlvrReqNo: 'B', demanderCode: '999', demanderName: '두번째' })],
   }));
   const ws = wb.getWorksheet('납품요구')!;
   assert.equal(ws.getRow(2).getCell(3).value, '=1+1');
   assert.equal(ws.getRow(2).getCell(4).value, '+SUM(A1)');
   assert.equal(typeof ws.getRow(2).getCell(3).value, 'string');
   assert.equal(ws.getRow(3).getCell(3).value, '두번째');
+});
+
+test('같은 접수일자 · 업체 · 수요기관의 물품은 앞 세 칸을 세로로 병합하고, 물품 · 공사명 · 금액은 행마다 따로 둔다', async () => {
+  const same = { receivedDate: '2026-06-08', demanderCode: '111', demanderName: '가 기관' };
+  const wb = await read(await buildWorkbook({
+    ...input,
+    deliveries: [
+      delivery({ ...same, dlvrReqNo: 'A', requestName: '건명 일', productId: '25613507', productName: 'User', amount: 3_300_000 }),
+      // 사이에 다른 업체 행이 끼어도 같은 묶음은 이어 붙는다.
+      delivery({ ...same, dlvrReqNo: 'B', companyId: 'sparrow', companyName: '주식회사 스패로우', productId: '26181128', productName: 'Std', amount: 7_000_000 }),
+      delivery({ ...same, dlvrReqNo: 'C', requestName: '건명 이', productId: '25613508', productName: 'Server', amount: 15_400_000 }),
+      delivery({ receivedDate: '2026-06-09', dlvrReqNo: 'D', demanderCode: '222', demanderName: '나 기관', productId: '24590125', productName: 'WAF', amount: 1_000_000 }),
+    ],
+  }));
+  const ws = wb.getWorksheet('납품요구')!;
+  assert.equal(ws.rowCount, 5);
+  // 첫 묶음(나일소프트 2행)은 A2:A3 · B2:B3 · C2:C3만 병합한다. 나머지 두 묶음은 한 행이라 병합이 없다.
+  assert.deepEqual([...ws.model.merges].sort(), ['A2:A3', 'B2:B3', 'C2:C3']);
+  assert.equal(ws.getRow(2).getCell(2).value, '(주)나일소프트');
+  assert.equal(ws.getRow(3).getCell(2).value, '(주)나일소프트'); // 병합된 칸은 같은 값을 보여 준다
+  assert.equal(ws.getRow(2).getCell(3).value, '가 기관');
+  // 물품 · 공사명 · 금액은 행마다 따로다(금액은 숫자 셀).
+  assert.deepEqual([2, 3].map((r) => ws.getRow(r).getCell(4).value), ['건명 일', '건명 이']);
+  assert.deepEqual([2, 3].map((r) => ws.getRow(r).getCell(6).value), ['User', 'Server']);
+  assert.deepEqual([2, 3].map((r) => ws.getRow(r).getCell(8).value), [3_300_000, 15_400_000]);
+  // 스패로우 · 다른 날 · 다른 기관 행은 그대로 한 행씩이다.
+  assert.equal(ws.getRow(4).getCell(2).value, '주식회사 스패로우');
+  assert.equal(ws.getRow(5).getCell(3).value, '나 기관');
 });
 
 test('파일명: 월, 업체를 고르면 업체 이름이 붙고 파일명에 쓸 수 없는 문자는 바꾼다', () => {
