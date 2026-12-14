@@ -114,6 +114,9 @@ test('납품요구 화면: 접수일자 기준으로 수요기관 · 물품 · �
   assert.match(res.body, /45,500,000/);
   assert.match(res.body, /2026-06-01 ~ 2026-06-30/);
   assert.doesNotMatch(res.body, /지난달 기관/);
+  // 납품기한 열은 화면에 없다(사람 결정, 2026-12-14). 열 머리글 9개 → 8개.
+  assert.doesNotMatch(res.body, /납품기한|2026-07-08/);
+  assert.equal(((res.body.match(/<thead>[\s\S]*?<\/thead>/) as RegExpMatchArray)[0].match(/<th[ >]/g) ?? []).length, 8);
 });
 
 test('납품요구 화면: 일 · 주 · 업체로 거르고 건수 · 수요기관 수 · 금액 합계를 보여 준다', async () => {

@@ -161,7 +161,7 @@ ${s.after ?? ''}
 }
 
 // 같은 접수일자 · 업체 · 수요기관의 물품(User · Server처럼 나뉜 품목)은 한 묶음으로 보인다(묶는 기준은 groupDeliveries).
-// 접수일자 · 업체 · 수요기관 칸은 묶음에 한 번만 나오고(rowspan), 물품 · 수량 · 단가 · 금액 · 납품기한 · 납품요구는 물품마다 따로 나온다.
+// 접수일자 · 업체 · 수요기관 칸은 묶음에 한 번만 나오고(rowspan), 물품 · 수량 · 단가 · 금액 · 납품요구는 물품마다 따로 나온다.
 function deliveriesBody(rows: DeliveryRow[]): string {
   if (rows.length === 0) return '<div class="empty muted">해당 기간에 수집된 납품요구가 없습니다.</div>';
   const body = groupDeliveries(rows)
@@ -176,12 +176,12 @@ function deliveriesBody(rows: DeliveryRow[]): string {
           const head = i === 0
             ? `<td${span}>${esc(first.receivedDate)}</td><td${span}>${esc(first.companyName)}</td><td${span}>${esc(first.demanderName)}<div class="muted">${esc(first.demanderKind)}${first.demanderCode ? ` · ${esc(first.demanderCode)}` : ''}</div></td>`
             : '';
-          return `<tr>${head}<td>${product}</td><td class="num">${r.qty === null ? '-' : won(r.qty)}</td><td class="num">${won(r.unitPrice)}</td><td class="num">${won(r.amount)}</td><td>${esc(r.deadline)}</td><td>${esc(r.contractStyle)}<div class="muted">${esc(r.dlvrReqNo)}</div>${flags}</td></tr>`;
+          return `<tr>${head}<td>${product}</td><td class="num">${r.qty === null ? '-' : won(r.qty)}</td><td class="num">${won(r.unitPrice)}</td><td class="num">${won(r.amount)}</td><td>${esc(r.contractStyle)}<div class="muted">${esc(r.dlvrReqNo)}</div>${flags}</td></tr>`;
         })
         .join('')}</tbody>`;
     })
     .join('');
-  return `<div class="tablewrap"><table><thead><tr><th>접수일자</th><th>업체</th><th>수요기관</th><th>제품</th><th class="num">수량</th><th class="num">단가(원)</th><th class="num">금액(원)</th><th>납품기한</th><th>계약방식 · 납품요구</th></tr></thead>${body}</table></div>`;
+  return `<div class="tablewrap"><table><thead><tr><th>접수일자</th><th>업체</th><th>수요기관</th><th>제품</th><th class="num">수량</th><th class="num">단가(원)</th><th class="num">금액(원)</th><th>계약방식 · 납품요구</th></tr></thead>${body}</table></div>`;
 }
 
 // 외부 링크는 http(s)만 링크로 만든다(javascript: 같은 값 방어).
