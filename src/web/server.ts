@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { trendBuckets } from '../dashboard/stats.ts';
 import { firstAwardDate, listAwards, type AwardView } from '../db/awards.ts';
 import { firstNoticeDate, listBids, type BidRow } from '../db/bids.ts';
-import { lastRunByKind, listContracts, type ContractRow, type RunKind, type RunRecord } from '../db/contracts.ts';
+import { lastRunByKind, type RunKind, type RunRecord } from '../db/contracts.ts';
 import { listDeliveries, type DeliveryRow } from '../db/deliveries.ts';
 import { buildWorkbook, exportFileName } from '../export/excel.ts';
 import { addDays, periodRange, shiftPeriod, todayKst, type PeriodView } from '../filters/dates.ts';
@@ -15,8 +15,6 @@ export interface ServerOptions {
   // 업체 선택 목록(설정의 id · 표시 이름).
   companies?: { id: string; label: string }[];
   today?: () => string;
-  // 엑셀의 계약 시트에 쓰는 물품분류번호(설정 값).
-  categoryCode?: string;
   // 입찰공고 화면의 키워드 선택지(설정의 필터 키워드).
   keywords?: string[];
 }
@@ -51,9 +49,9 @@ table.compact{min-width:0}.bar{height:6px;border-radius:3px;background:var(--acc
 @media (max-width:640px){main{padding:12px}}
 `;
 
-type Page = 'contracts' | 'deliveries' | 'bids';
-const PATH: Record<Page, string> = { contracts: '/', deliveries: '/deliveries', bids: '/bids' };
-const PAGE_LABEL: Record<Page, string> = { contracts: '계약', deliveries: '납품요구', bids: '입찰공고' };
+type Page = 'deliveries' | 'bids';
+const PATH: Record<Page, string> = { deliveries: '/deliveries', bids: '/bids' };
+const PAGE_LABEL: Record<Page, string> = { deliveries: '납품요구', bids: '입찰공고' };
 
 // extra: 화면별 추가 조회 조건(입찰공고의 수요기관 · 키워드). 빈 값은 싣지 않는다.
 function href(page: Page, view: PeriodView, date: string, company: string, extra: Record<string, string> = {}): string {
@@ -76,7 +74,6 @@ const KIND_LABEL: Record<RunKind, string> = {
 };
 // 관리 화면의 수집 상태 묶음.
 const RUN_GROUPS: { title: string; kinds: RunKind[]; empty: string }[] = [
-  { title: '계약(경쟁사) 수집', kinds: ['daily', 'verify', 'backfill'], empty: '수집 기록이 없습니다. <code>npm run collect</code>로 수집을 먼저 실행하세요.' },
   { title: '납품요구 수집', kinds: ['dlvr_daily', 'dlvr_verify', 'dlvr_backfill'], empty: '납품요구 수집 기록이 없습니다. <code>npm run collect -- --mode dlvr-backfill</code>로 수집을 먼저 실행하세요.' },
   { title: '입찰공고 수집', kinds: ['bid_daily'], empty: '입찰공고 수집 기록이 없습니다. <code>npm run collect -- --mode bid-daily</code>로 수집을 먼저 실행하세요.' },
   { title: '낙찰정보 수집', kinds: ['award_daily'], empty: '낙찰정보 수집 기록이 없습니다. <code>npm run collect -- --mode award-daily</code>로 수집을 먼저 실행하세요.' },
@@ -111,9 +108,9 @@ ${groups}
 </main></body></html>`;
 }
 
-// 화면 이동 탭(계약 · 납품요구 · 입찰공고 · 관리). active가 null이면 관리 화면이다.
+// 화면 이동 탭(납품요구 · 입찰공고 · 관리). active가 null이면 관리 화면이다.
 function pagesBar(active: Page | null, linkFor: (p: Page) => string): string {
-  const links = (['contracts', 'deliveries', 'bids'] as Page[])
+  const links = (['deliveries', 'bids'] as Page[])
     .map((p) => `<a class="${p === active ? 'on' : ''}" href="${esc(linkFor(p))}">${PAGE_LABEL[p]}</a>`).join('');
   return `${links}<a class="${active === null ? 'on' : ''}" href="/admin">관리</a>`;
 }
@@ -124,20 +121,6 @@ function idChips(hasId: boolean, verified: boolean, idConflict: boolean): string
     !hasId ? '<span class="chip warn">제품 정보 없음</span>' : verified ? '<span class="chip ok">확인 대상</span>' : '<span class="chip warn">목록 밖</span>',
     ...(idConflict ? ['<span class="chip warn">대조 필요</span>'] : []),
   ].join('');
-}
-
-function productCell(r: ContractRow): string {
-  const items = r.productIds.map((id, i) => `${esc(id)}${r.productNames[i] ? ` ${esc(r.productNames[i] as string)}` : ''}`);
-  // 제품이 수십 개인 계약이 있어 앞 2개만 보이고 나머지는 접는다 (스크립트 없이 details로).
-  const shown = items.slice(0, 2).join('<br>');
-  const rest = items.length > 2 ? `<details><summary>외 ${items.length - 2}개</summary>${items.slice(2).join('<br>')}</details>` : '';
-  return `${idChips(r.productIds.length > 0, r.verified, r.idConflict)}<div class="muted">${shown}${rest}</div>`;
-}
-
-function demanderCell(r: ContractRow): string {
-  return r.demanderPlaceholder
-    ? '<span class="chip warn">수요기관 미공개</span><div class="muted">조달청 계약</div>'
-    : esc(r.demanderName);
 }
 
 interface Shell {
@@ -151,7 +134,7 @@ interface Shell {
   controls?: string; extra?: Record<string, string>;
 }
 
-// 계약 · 납품요구 · 입찰공고 세 화면의 공통 뼈대: 화면 이동 탭, 기간 선택, 조회 조건(수집 상태는 관리 화면에만 있다).
+// 납품요구 · 입찰공고 두 화면의 공통 뼈대: 화면 이동 탭, 기간 선택, 조회 조건(수집 상태는 관리 화면에만 있다).
 function shell(s: Shell): string {
   const { page, view, date, company } = s;
   const extra = s.extra ?? {};
@@ -175,13 +158,6 @@ ${s.before ?? ''}
 ${s.after ?? ''}
 <p class="muted">${s.note}</p>
 </main></body></html>`;
-}
-
-function contractsBody(rows: ContractRow[]): string {
-  if (rows.length === 0) return '<div class="empty muted">해당 기간에 수집된 계약이 없습니다.</div>';
-  return `<div class="tablewrap"><table><thead><tr><th>체결일자</th><th>업체</th><th>계약명</th><th class="num">금액(원)</th><th>계약기관</th><th>수요기관</th><th>제품</th><th>계약방법</th></tr></thead><tbody>${rows
-    .map((r) => `<tr><td>${esc(r.signedDate)}</td><td>${esc(r.companyName)}</td><td>${esc(r.contractName)}<div class="muted">${esc(r.untyNo)}</div></td><td class="num">${won(r.amount)}</td><td>${esc(r.contractOrg)}</td><td>${demanderCell(r)}</td><td>${productCell(r)}</td><td>${esc(r.method)}</td></tr>`)
-    .join('')}</tbody></table></div>`;
 }
 
 function deliveriesBody(rows: DeliveryRow[]): string {
@@ -264,9 +240,7 @@ export function buildServer(opts: ServerOptions = {}) {
       const month = range.from.slice(0, 7);
       const filter = { ...range, ...(cond.company === '' ? {} : { companyId: cond.company }) };
       const label = cond.company === '' ? null : (companies.find((c) => c.id === cond.company)?.label ?? cond.company);
-      const file = await buildWorkbook({
-        month, companyLabel: label, categoryCode: opts.categoryCode ?? '', deliveries: listDeliveries(db, filter), contracts: listContracts(db, filter),
-      });
+      const file = await buildWorkbook({ month, companyLabel: label, deliveries: listDeliveries(db, filter) });
       return reply
         .type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
         .header('content-disposition', `attachment; filename="export_${month}.xlsx"; filename*=UTF-8''${encodeRfc5987(exportFileName(month, label))}`)
@@ -337,41 +311,34 @@ export function buildServer(opts: ServerOptions = {}) {
         .send(html);
     });
 
-    for (const page of ['contracts', 'deliveries'] as Page[]) {
-      app.get(PATH[page], async (req, reply) => {
-        const cond = parseConditions(req.query as Record<string, string | undefined>);
-        if (!cond) return reply.code(400).type('text/plain; charset=utf-8').send(BAD);
-        const { view, date, company } = cond;
-        const range = periodRange(view, date);
-        const filter = { ...range, ...(company === '' ? {} : { companyId: company }) };
-        const base = { page, view, date, company, companies, range };
+    const page: Page = 'deliveries';
+    // 첫 화면은 납품요구다(계약 화면은 쓰지 않는다). 주소에 붙은 조회 조건은 그대로 넘긴다.
+    app.get('/', async (req, reply) => {
+      const q = req.url.indexOf('?');
+      return reply.redirect(`${PATH.deliveries}${q < 0 ? '' : req.url.slice(q)}`);
+    });
+    app.get(PATH[page], async (req, reply) => {
+      const cond = parseConditions(req.query as Record<string, string | undefined>);
+      if (!cond) return reply.code(400).type('text/plain; charset=utf-8').send(BAD);
+      const { view, date, company } = cond;
+      const range = periodRange(view, date);
+      const filter = { ...range, ...(company === '' ? {} : { companyId: company }) };
+      const base = { page, view, date, company, companies, range };
 
-        let html: string;
-        if (page === 'contracts') {
-          const rows = listContracts(db, filter);
-          // 공동수급 계약은 업체별 행에 같은 금액이 들어 있으므로 계약(통합계약번호) 단위로 한 번만 더한다.
-          const total = [...new Map(rows.map((r) => [r.untyNo, r.amount ?? 0])).values()].reduce((a, b) => a + b, 0);
-          html = shell({
-            ...base, title: '계약', summary: `${rows.length}건 · 합계 ${won(total)}원`, body: contractsBody(rows),
-            note: '체결일자 기준입니다. 금액은 금차계약금액이며, 조달청 계약은 API가 실제 수요기관을 알려 주지 않습니다. 실제 수요기관 · 금액은 "납품요구" 화면에서 봅니다.',
-          });
-        } else {
-          const rows = listDeliveries(db, filter);
-          const total = rows.reduce((sum, r) => sum + (r.amount ?? 0), 0);
-          const requests = new Set(rows.map((r) => r.dlvrReqNo)).size;
-          const demanders = new Set(rows.map((r) => r.demanderCode || r.demanderName)).size;
-          html = shell({
-            ...base, title: '납품요구', summary: `${rows.length}행 · 납품요구 ${requests}건 · 수요기관 ${demanders}곳 · 합계 ${won(total)}원`, body: deliveriesBody(rows),
-            note: '납품요구 접수일자 기준이며 한 행이 물품 하나입니다. 변경 차수가 있는 납품요구는 최초 접수일자 기간에 최신 차수의 수량 · 금액으로 보여 줍니다(취소는 수량 0). 나라장터쇼핑몰의 납품요구 정보이며 계약 화면의 계약과는 번호로 연결되지 않습니다.',
-          });
-        }
-        return reply
-          .type('text/html; charset=utf-8')
-          .header('content-security-policy', CSP)
-          .header('x-content-type-options', 'nosniff')
-          .send(html);
+      const rows = listDeliveries(db, filter);
+      const total = rows.reduce((sum, r) => sum + (r.amount ?? 0), 0);
+      const requests = new Set(rows.map((r) => r.dlvrReqNo)).size;
+      const demanders = new Set(rows.map((r) => r.demanderCode || r.demanderName)).size;
+      const html = shell({
+        ...base, title: '납품요구', summary: `${rows.length}행 · 납품요구 ${requests}건 · 수요기관 ${demanders}곳 · 합계 ${won(total)}원`, body: deliveriesBody(rows),
+        note: '납품요구 접수일자 기준이며 한 행이 물품 하나입니다. 변경 차수가 있는 납품요구는 최초 접수일자 기간에 최신 차수의 수량 · 금액으로 보여 줍니다(취소는 수량 0). 나라장터쇼핑몰의 납품요구 정보입니다.',
       });
-    }
+      return reply
+        .type('text/html; charset=utf-8')
+        .header('content-security-policy', CSP)
+        .header('x-content-type-options', 'nosniff')
+        .send(html);
+    });
   }
   return app;
 }
