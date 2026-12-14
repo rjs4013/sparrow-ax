@@ -45,7 +45,7 @@ td.num{text-align:right;white-space:nowrap}.chip{display:inline-block;padding:1p
 .chip.ok{color:var(--ok)}.chip.warn{color:var(--warn)}.empty{padding:28px;text-align:center}
 .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}.grid>.card{margin-bottom:0}.grid+.grid,.grid+.card{margin-top:12px}
 .kpi{display:flex;gap:8px}.kpi-cell{flex:1;text-align:center;padding:8px 4px;border:1px solid var(--line);border-radius:8px}.kpi-cell.on{background:var(--chip);border-color:var(--accent)}.kpi-n{font-size:24px;font-weight:700;line-height:1.2}
-table.compact{min-width:0}.bar{height:6px;border-radius:3px;background:var(--accent);opacity:.55;margin-top:3px}td.heat{min-width:48px}.up{color:var(--ok);font-weight:600}.down{color:var(--bad);font-weight:600}
+tbody.grp tr:last-child td{border-bottom:2px solid var(--line)}table.compact{min-width:0}.bar{height:6px;border-radius:3px;background:var(--accent);opacity:.55;margin-top:3px}td.heat{min-width:48px}.up{color:var(--ok);font-weight:600}.down{color:var(--bad);font-weight:600}
 @media (max-width:640px){main{padding:12px}}
 `;
 
@@ -160,16 +160,39 @@ ${s.after ?? ''}
 </main></body></html>`;
 }
 
+// 같은 접수일자 · 업체 · 수요기관의 물품(User · Server처럼 나뉜 품목)은 한 묶음으로 보인다.
+// 접수일자 · 업체 · 수요기관 칸은 묶음에 한 번만 나오고(rowspan), 물품 · 수량 · 단가 · 금액 · 납품기한 · 납품요구는 물품마다 따로 나온다.
+function deliveryGroups(rows: DeliveryRow[]): DeliveryRow[][] {
+  const groups = new Map<string, DeliveryRow[]>();
+  for (const r of rows) {
+    const key = `${r.receivedDate}|${r.companyId}|${r.demanderCode || r.demanderName}`;
+    const group = groups.get(key);
+    if (group) group.push(r);
+    else groups.set(key, [r]);
+  }
+  return [...groups.values()];
+}
+
 function deliveriesBody(rows: DeliveryRow[]): string {
   if (rows.length === 0) return '<div class="empty muted">해당 기간에 수집된 납품요구가 없습니다.</div>';
-  return `<div class="tablewrap"><table><thead><tr><th>접수일자</th><th>업체</th><th>수요기관</th><th>제품</th><th class="num">수량</th><th class="num">단가(원)</th><th class="num">금액(원)</th><th>납품기한</th><th>계약방식 · 납품요구</th></tr></thead><tbody>${rows
-    .map((r) => {
-      // 변경 차수에서 수량이 0이 되면 취소다(실측: 변경 1차에서 수량 0 · 금액 0 · 증감 음수).
-      const flags = `${r.finalYn ? '' : '<span class="chip warn">최종 아님</span>'}${r.chgOrd > 0 ? `<span class="chip">변경 ${r.chgOrd}차</span>` : ''}${r.chgOrd > 0 && r.qty === 0 ? '<span class="chip warn">취소(수량 0)</span>' : ''}`;
-      const product = `${idChips(r.productId !== '', r.verified, r.idConflict)}<div class="muted">${esc(r.productId)}${r.productName ? ` ${esc(r.productName)}` : ''}</div>`;
-      return `<tr><td>${esc(r.receivedDate)}</td><td>${esc(r.companyName)}</td><td>${esc(r.demanderName)}<div class="muted">${esc(r.demanderKind)}${r.demanderCode ? ` · ${esc(r.demanderCode)}` : ''}</div></td><td>${product}</td><td class="num">${r.qty === null ? '-' : won(r.qty)}</td><td class="num">${won(r.unitPrice)}</td><td class="num">${won(r.amount)}</td><td>${esc(r.deadline)}</td><td>${esc(r.contractStyle)}<div class="muted">${esc(r.dlvrReqNo)}</div>${flags}</td></tr>`;
+  const body = deliveryGroups(rows)
+    .map((group) => {
+      const first = group[0] as DeliveryRow;
+      const span = group.length > 1 ? ` rowspan="${group.length}"` : '';
+      return `<tbody class="grp">${group
+        .map((r, i) => {
+          // 변경 차수에서 수량이 0이 되면 취소다(실측: 변경 1차에서 수량 0 · 금액 0 · 증감 음수).
+          const flags = `${r.finalYn ? '' : '<span class="chip warn">최종 아님</span>'}${r.chgOrd > 0 ? `<span class="chip">변경 ${r.chgOrd}차</span>` : ''}${r.chgOrd > 0 && r.qty === 0 ? '<span class="chip warn">취소(수량 0)</span>' : ''}`;
+          const product = `${idChips(r.productId !== '', r.verified, r.idConflict)}<div class="muted">${esc(r.productId)}${r.productName ? ` ${esc(r.productName)}` : ''}</div>`;
+          const head = i === 0
+            ? `<td${span}>${esc(first.receivedDate)}</td><td${span}>${esc(first.companyName)}</td><td${span}>${esc(first.demanderName)}<div class="muted">${esc(first.demanderKind)}${first.demanderCode ? ` · ${esc(first.demanderCode)}` : ''}</div></td>`
+            : '';
+          return `<tr>${head}<td>${product}</td><td class="num">${r.qty === null ? '-' : won(r.qty)}</td><td class="num">${won(r.unitPrice)}</td><td class="num">${won(r.amount)}</td><td>${esc(r.deadline)}</td><td>${esc(r.contractStyle)}<div class="muted">${esc(r.dlvrReqNo)}</div>${flags}</td></tr>`;
+        })
+        .join('')}</tbody>`;
     })
-    .join('')}</tbody></table></div>`;
+    .join('');
+  return `<div class="tablewrap"><table><thead><tr><th>접수일자</th><th>업체</th><th>수요기관</th><th>제품</th><th class="num">수량</th><th class="num">단가(원)</th><th class="num">금액(원)</th><th>납품기한</th><th>계약방식 · 납품요구</th></tr></thead>${body}</table></div>`;
 }
 
 // 외부 링크는 http(s)만 링크로 만든다(javascript: 같은 값 방어).
@@ -331,7 +354,7 @@ export function buildServer(opts: ServerOptions = {}) {
       const demanders = new Set(rows.map((r) => r.demanderCode || r.demanderName)).size;
       const html = shell({
         ...base, title: '납품요구', summary: `${rows.length}행 · 납품요구 ${requests}건 · 수요기관 ${demanders}곳 · 합계 ${won(total)}원`, body: deliveriesBody(rows),
-        note: '납품요구 접수일자 기준이며 한 행이 물품 하나입니다. 변경 차수가 있는 납품요구는 최초 접수일자 기간에 최신 차수의 수량 · 금액으로 보여 줍니다(취소는 수량 0). 나라장터쇼핑몰의 납품요구 정보입니다.',
+        note: '납품요구 접수일자 기준이며 한 행이 물품 하나입니다(같은 접수일자 · 업체 · 수요기관의 물품은 한 묶음으로 묶어 보여 주고, 수량 · 단가 · 금액은 물품마다 따로 나옵니다). 변경 차수가 있는 납품요구는 최초 접수일자 기간에 최신 차수의 수량 · 금액으로 보여 줍니다(취소는 수량 0). 나라장터쇼핑몰의 납품요구 정보입니다.',
       });
       return reply
         .type('text/html; charset=utf-8')

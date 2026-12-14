@@ -131,6 +131,60 @@ test('납품요구 화면: 일 · 주 · 업체로 거르고 건수 · 수요기
   assert.doesNotMatch(company, /가 기관/);
 });
 
+test('납품요구 화면: 같은 접수일자 · 업체 · 수요기관의 물품은 한 묶음으로 보이고, 물품별 수량 · 단가 · 금액은 따로 나온다', async () => {
+  const same = { receivedDate: '2026-06-15', demanderCode: '111', demanderName: '가 기관' };
+  const { get } = setupD([
+    dRow({ ...same, dlvrReqNo: 'A', prdctSno: '1', productId: '25613507', productName: 'SCAN-RAY User', qty: 1, unitPrice: 3_300_000, amount: 3_300_000 }),
+    dRow({ ...same, dlvrReqNo: 'A', prdctSno: '2', productId: '25613508', productName: 'SCAN-RAY Server', qty: 1, unitPrice: 15_400_000, amount: 15_400_000 }),
+    // 같은 날 · 같은 기관이어도 업체가 다르면 묶지 않는다.
+    dRow({ ...same, dlvrReqNo: 'B', companyId: 'sparrow', companyName: '주식회사 스패로우', productId: '26181128', productName: 'Sparrow Std', unitPrice: 7_000_000, amount: 7_000_000 }),
+    // 같은 업체 · 같은 기관이어도 접수일자가 다르면 묶지 않는다.
+    dRow({ ...same, receivedDate: '2026-06-10', dlvrReqNo: 'C', productId: '24590125', productName: '웹방화벽', unitPrice: 9_000_000, amount: 9_000_000 }),
+    // 같은 날 · 같은 업체여도 수요기관이 다르면 묶지 않는다.
+    dRow({ ...same, demanderCode: '222', demanderName: '나 기관', dlvrReqNo: 'D', productId: '24590126', productName: 'WAF', unitPrice: 1_000_000, amount: 1_000_000 }),
+  ]);
+  const body = (await get('/deliveries?view=month&date=2026-06-15')).body;
+  const groups = body.split('<tbody class="grp">').slice(1).map((g) => g.split('</tbody>')[0] as string);
+  assert.equal(groups.length, 4);
+  const merged = groups.find((g) => g.includes('SCAN-RAY User'))!;
+  // 묶음의 접수일자 · 업체 · 수요기관 칸은 한 번만 나오고 두 행에 걸친다. 물품 · 단가 · 금액은 행마다 따로다.
+  assert.equal((merged.match(/rowspan="2"/g) ?? []).length, 3);
+  assert.equal((merged.match(/\(주\)나일소프트/g) ?? []).length, 1);
+  assert.equal((merged.match(/가 기관/g) ?? []).length, 1);
+  assert.equal((merged.match(/<tr>/g) ?? []).length, 2);
+  assert.match(merged, /SCAN-RAY User[\s\S]*3,300,000[\s\S]*3,300,000[\s\S]*SCAN-RAY Server[\s\S]*15,400,000[\s\S]*15,400,000/);
+  for (const g of groups.filter((x) => x !== merged)) assert.doesNotMatch(g, /rowspan/);
+  // 요약의 행 수는 물품 기준 그대로다(5행).
+  assert.match(body, /5행 · 납품요구 4건 · 수요기관 2곳/);
+});
+
+test('납품요구 화면: 묶음 안에서 표시(취소 · 변경 차수 · 단가 ≠ 금액)는 해당 물품 행에만 붙고, 떨어져 있는 같은 키도 한 묶음이 된다', async () => {
+  const same = { receivedDate: '2026-06-15', demanderCode: '111', demanderName: '가 기관' };
+  const { get } = setupD([
+    dRow({ ...same, dlvrReqNo: 'A', productId: '10000001', productName: '제품일', qty: 2, unitPrice: 4_000, amount: 8_000 }),
+    // 납품요구번호 정렬상 같은 키의 두 건 사이에 다른 업체 행이 끼어도 한 묶음이다.
+    dRow({ ...same, dlvrReqNo: 'B', companyId: 'sparrow', companyName: '주식회사 스패로우', productId: '10000009', productName: '타사 제품' }),
+    dRow({ ...same, dlvrReqNo: 'C', productId: '10000002', productName: '제품이', chgOrd: 1, qty: 0, amount: 0, incdecQty: -2, incdecAmt: -8_000 }),
+    // 수요기관 코드가 비면 이름으로 묶는다.
+    dRow({ receivedDate: '2026-06-14', demanderCode: '', demanderName: '코드 없는 기관', dlvrReqNo: 'D', productId: '10000003', productName: '제품삼' }),
+    dRow({ receivedDate: '2026-06-14', demanderCode: '', demanderName: '코드 없는 기관', dlvrReqNo: 'E', productId: '10000004', productName: '제품사' }),
+  ]);
+  const body = (await get('/deliveries?view=month&date=2026-06-15')).body;
+  const groups = body.split('<tbody class="grp">').slice(1).map((g) => g.split('</tbody>')[0] as string);
+  assert.equal(groups.length, 3);
+  const nile = groups.find((g) => g.includes('제품일'))!;
+  const rows = nile.split('<tr>').slice(1);
+  assert.equal(rows.length, 2);
+  // 같은 업체의 두 물품이 한 묶음이고(사이에 낀 다른 업체 행은 따로), 취소 표시는 둘째 행에만 있다.
+  assert.match(rows[1]!, /제품이/);
+  assert.match(rows[1]!, /취소\(수량 0\)/);
+  assert.match(rows[1]!, /변경 1차/);
+  assert.doesNotMatch(rows[0]!, /취소|변경 1차/);
+  // 단가와 금액은 칸이 다르다(수량 2 · 단가 4,000 · 금액 8,000).
+  assert.match(rows[0]!, /<td class="num">2<\/td><td class="num">4,000<\/td><td class="num">8,000<\/td>/);
+  assert.equal((groups.find((g) => g.includes('제품삼'))!.match(/<tr>/g) ?? []).length, 2);
+});
+
 test('납품요구 화면: 확인 대상 · 목록 밖 · 대조 필요 · 최종 아님 · 변경 차수 표시', async () => {
   const { get } = setupD([
     dRow({ dlvrReqNo: 'V', verified: true }),
