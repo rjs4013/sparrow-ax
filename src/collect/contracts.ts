@@ -1,5 +1,5 @@
 import type { ContractRow } from '../db/contracts.ts';
-import { monthRanges, type IsoDate } from '../filters/dates.ts';
+import { dayChunks, type IsoDate } from '../filters/dates.ts';
 import type { Matcher } from '../filters/contracts.ts';
 import { field, G2bResponseError, isPlaceholderDemander, parseCorpList, parseDemanderList, parsePage, type Corp, type Page, type Row } from '../g2b/response.ts';
 
@@ -154,14 +154,16 @@ function createProcessor(deps: Deps) {
   return { process, contracts, stats };
 }
 
-// 체결일자 검색(달력 월 단위, 서버 품명 필터) — 백필과 교차 검증에 쓴다.
+// 체결일자 검색(서버 품명 필터) — 백필과 교차 검증에 쓴다. 서비스가 8일 이상 기간을 거절해(오류 07) 7일 조각으로 나눠 받는다.
+const SEARCH_DAYS = 7;
+
 export async function collectContracts(deps: Deps, range: { from: IsoDate; to: IsoDate }): Promise<{ contracts: ContractRow[]; stats: CollectStats }> {
   const processor = createProcessor(deps);
-  for (const month of monthRanges(range.from, range.to)) {
+  for (const chunk of dayChunks(range.from, range.to, SEARCH_DAYS)) {
     const rows = await fetchAll(deps.fetchPage, SEARCH, {
-      inqryDiv: 1, inqryBgnDate: compact(month.from), inqryEndDate: compact(month.to), prdctClsfcNoNm: PRODUCT_NAME, numOfRows: SEARCH_ROWS,
+      inqryDiv: 1, inqryBgnDate: compact(chunk.from), inqryEndDate: compact(chunk.to), prdctClsfcNoNm: PRODUCT_NAME, numOfRows: SEARCH_ROWS,
     });
-    deps.log?.(`${month.from} ~ ${month.to}: ${rows.length}건 수신`);
+    deps.log?.(`${chunk.from} ~ ${chunk.to}: ${rows.length}건 수신`);
     await processor.process(rows);
   }
   return { contracts: processor.contracts, stats: processor.stats };

@@ -51,7 +51,7 @@ export function collectionRange(
   return from > yesterday ? null : { from, to: yesterday };
 }
 
-// 기간을 달력 월 조각으로 나눈다. 체결일자 검색(PPSSrch)은 기간이 길면(3개월) 거절되고 28~31일은 통과한다.
+// 기간을 달력 월 조각으로 나눈다. 납품요구(쇼핑몰) 조회용이다(한 달 구간이 통과한다). 계약 체결일자 검색은 기간 상한이 7일이라 dayChunks를 쓴다.
 export function monthRanges(from: IsoDate, to: IsoDate): { from: IsoDate; to: IsoDate }[] {
   const ranges: { from: IsoDate; to: IsoDate }[] = [];
   let start = from;
@@ -61,6 +61,17 @@ export function monthRanges(from: IsoDate, to: IsoDate): { from: IsoDate; to: Is
     start = addDays(end, 1);
   }
   return ranges;
+}
+
+// 기간을 최대 days일 조각으로 나눈다. 계약 체결일자 검색(PPSSrch)은 8일 이상이면 오류 07(입력범위값 초과)을 낸다(2026-12-14 실측, 7일은 통과).
+export function dayChunks(from: IsoDate, to: IsoDate, days: number): { from: IsoDate; to: IsoDate }[] {
+  if (!Number.isInteger(days) || days < 1) throw new Error(`조각 일수는 1 이상의 정수여야 합니다: ${days}`);
+  const chunks: { from: IsoDate; to: IsoDate }[] = [];
+  for (let start = from; toUtcMs(start) <= toUtcMs(to); start = addDays(start, days)) {
+    const end = addDays(start, days - 1);
+    chunks.push({ from: start, to: toUtcMs(end) < toUtcMs(to) ? end : to });
+  }
+  return chunks;
 }
 
 function monthEnd(date: IsoDate): IsoDate {
