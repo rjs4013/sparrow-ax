@@ -73,6 +73,19 @@ export function existingDeliveryKeys(db: DatabaseSync, rows: DeliveryRow[]): Set
   return found;
 }
 
+// 같은 접수일자 · 업체 · 수요기관의 물품(User · Server처럼 나뉜 품목)을 한 묶음으로 모은다. 수요기관은 코드가 있으면 코드로, 없으면 이름으로 구별한다.
+// 묶음은 처음 나온 순서, 묶음 안은 주어진 순서를 따른다. 화면(rowspan)과 엑셀(셀 병합)이 같은 기준을 쓰도록 여기 둔다.
+export function groupDeliveries(rows: DeliveryRow[]): DeliveryRow[][] {
+  const groups = new Map<string, DeliveryRow[]>();
+  for (const r of rows) {
+    const key = `${r.receivedDate}|${r.companyId}|${r.demanderCode || r.demanderName}`;
+    const group = groups.get(key);
+    if (group) group.push(r);
+    else groups.set(key, [r]);
+  }
+  return [...groups.values()];
+}
+
 const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
 
 // 납품요구 물품 행을 최근 접수일자 순으로. (납품요구번호, 물품순번, 업체)마다 한 행만 돌려주며,

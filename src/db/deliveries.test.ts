@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { listDeliveries, upsertDeliveries, type DeliveryRow } from './deliveries.ts';
+import { groupDeliveries, listDeliveries, upsertDeliveries, type DeliveryRow } from './deliveries.ts';
 import { migrate, openDb } from './index.ts';
 
 const row = (over: Partial<DeliveryRow> = {}): DeliveryRow => ({
@@ -76,6 +76,20 @@ test('접수일자 기간(양끝 포함) · 업체로 거르고 최근 접수일
   assert.deepEqual(listDeliveries(db, q).map((r) => r.dlvrReqNo), ['B', 'A']);
   assert.deepEqual(listDeliveries(db, { ...q, companyId: 'nilesoft' }).map((r) => r.dlvrReqNo), ['A']);
   assert.deepEqual(listDeliveries(db, { from: '2026-12-01', to: '2026-12-31' }), []);
+});
+
+test('groupDeliveries: 접수일자 · 업체 · 수요기관(코드 우선, 없으면 이름)이 같으면 한 묶음이고, 묶음은 처음 나온 순서, 묶음 안은 주어진 순서다', () => {
+  const a1 = row({ dlvrReqNo: 'A', prdctSno: '1' });
+  const other = row({ dlvrReqNo: 'B', companyId: 'sparrow', companyName: '주식회사 스패로우' });
+  const a2 = row({ dlvrReqNo: 'C', prdctSno: '2' });
+  const otherDay = row({ dlvrReqNo: 'D', receivedDate: '2026-06-09' });
+  const otherDemander = row({ dlvrReqNo: 'E', demanderCode: '222', demanderName: '다른 기관' });
+  const noCode1 = row({ dlvrReqNo: 'F', demanderCode: '', demanderName: '코드 없는 기관' });
+  const noCode2 = row({ dlvrReqNo: 'G', demanderCode: '', demanderName: '코드 없는 기관' });
+  const noCodeOther = row({ dlvrReqNo: 'H', demanderCode: '', demanderName: '또 다른 기관' });
+  const groups = groupDeliveries([a1, other, a2, otherDay, otherDemander, noCode1, noCode2, noCodeOther]);
+  assert.deepEqual(groups.map((g) => g.map((r) => r.dlvrReqNo)), [['A', 'C'], ['B'], ['D'], ['E'], ['F', 'G'], ['H']]);
+  assert.deepEqual(groupDeliveries([]), []);
 });
 
 test('저장 중 오류가 나면 일부만 저장되지 않는다', () => {

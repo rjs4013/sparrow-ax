@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import type { DeliveryRow } from '../db/deliveries.ts';
+import { groupDeliveries, type DeliveryRow } from '../db/deliveries.ts';
 
 export interface ExportInput {
   // 'YYYY-MM'
@@ -24,25 +24,35 @@ const COLUMNS: { header: string; width: number }[] = [
 // 날짜는 날짜 셀로 넣는다(정렬 · 필터가 되도록). UTC 자정으로 만들어 표시 날짜가 어긋나지 않게 한다.
 const toDate = (iso: string): Date => new Date(`${iso}T00:00:00Z`);
 
-function addSheet(wb: ExcelJS.Workbook, name: string, rows: (string | number | Date | null)[][]): void {
+// 화면과 같은 묶음(접수일자 · 업체 · 수요기관이 같은 물품)은 앞 세 칸(납품요구일자 · 제조사 · 수요기관명)을 세로로 병합한다.
+// 공사명 · 물품 · 금액은 행마다 따로 둔다. 병합 칸이 있으면 그 열로 정렬 · 필터를 하기 어렵다.
+const MERGED_COLUMNS = [1, 2, 3];
+
+function addSheet(wb: ExcelJS.Workbook, name: string, groups: DeliveryRow[][]): void {
   const ws = wb.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] });
   ws.columns = COLUMNS.map((c) => ({ header: c.header, width: c.width }));
   ws.getRow(1).font = { bold: true };
-  for (const r of rows) ws.addRow(r);
+  let row = 2;
+  for (const group of groups) {
+    for (const d of group) {
+      ws.addRow([toDate(d.receivedDate), d.companyName, d.demanderName, d.requestName, d.productClassNo, d.productName, d.productId, d.amount]);
+    }
+    if (group.length > 1) for (const col of MERGED_COLUMNS) ws.mergeCells(row, col, row + group.length - 1, col);
+    row += group.length;
+  }
+  for (const col of MERGED_COLUMNS) ws.getColumn(col).alignment = { vertical: 'top' };
   ws.getColumn(1).numFmt = 'yyyy-mm-dd';
   ws.getColumn(8).numFmt = '#,##0';
   ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: COLUMNS.length } };
 }
 
-// 선택한 달의 납품요구(물품 하나가 한 행)를 "납품요구" 시트 하나로 만든다. 계약은 쓰지 않는다(사람 결정, 2026-12-14).
+// 선택한 달의 납품요구(물품 하나가 한 행, 같은 접수일자 · 업체 · 수요기관은 이어 붙여 앞 세 칸을 병합)를 "납품요구" 시트 하나로 만든다. 계약은 쓰지 않는다(사람 결정, 2026-12-14).
 // 외부 데이터는 모두 문자열 셀로 들어가 수식으로 해석되지 않는다.
 export async function buildWorkbook(input: ExportInput): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'sparrow-ax';
 
-  addSheet(wb, '납품요구', input.deliveries.map((d) => [
-    toDate(d.receivedDate), d.companyName, d.demanderName, d.requestName, d.productClassNo, d.productName, d.productId, d.amount,
-  ]));
+  addSheet(wb, '납품요구', groupDeliveries(input.deliveries));
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 

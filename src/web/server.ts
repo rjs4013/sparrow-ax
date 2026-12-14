@@ -4,7 +4,7 @@ import { trendBuckets } from '../dashboard/stats.ts';
 import { firstAwardDate, listAwards, type AwardView } from '../db/awards.ts';
 import { firstNoticeDate, listBids, type BidRow } from '../db/bids.ts';
 import { lastRunByKind, type RunKind, type RunRecord } from '../db/contracts.ts';
-import { listDeliveries, type DeliveryRow } from '../db/deliveries.ts';
+import { groupDeliveries, listDeliveries, type DeliveryRow } from '../db/deliveries.ts';
 import { buildWorkbook, exportFileName } from '../export/excel.ts';
 import { addDays, periodRange, shiftPeriod, todayKst, type PeriodView } from '../filters/dates.ts';
 import { dashboardHtml, TREND_COUNT, type DashItem } from './dashboard.ts';
@@ -160,22 +160,11 @@ ${s.after ?? ''}
 </main></body></html>`;
 }
 
-// 같은 접수일자 · 업체 · 수요기관의 물품(User · Server처럼 나뉜 품목)은 한 묶음으로 보인다.
+// 같은 접수일자 · 업체 · 수요기관의 물품(User · Server처럼 나뉜 품목)은 한 묶음으로 보인다(묶는 기준은 groupDeliveries).
 // 접수일자 · 업체 · 수요기관 칸은 묶음에 한 번만 나오고(rowspan), 물품 · 수량 · 단가 · 금액 · 납품기한 · 납품요구는 물품마다 따로 나온다.
-function deliveryGroups(rows: DeliveryRow[]): DeliveryRow[][] {
-  const groups = new Map<string, DeliveryRow[]>();
-  for (const r of rows) {
-    const key = `${r.receivedDate}|${r.companyId}|${r.demanderCode || r.demanderName}`;
-    const group = groups.get(key);
-    if (group) group.push(r);
-    else groups.set(key, [r]);
-  }
-  return [...groups.values()];
-}
-
 function deliveriesBody(rows: DeliveryRow[]): string {
   if (rows.length === 0) return '<div class="empty muted">해당 기간에 수집된 납품요구가 없습니다.</div>';
-  const body = deliveryGroups(rows)
+  const body = groupDeliveries(rows)
     .map((group) => {
       const first = group[0] as DeliveryRow;
       const span = group.length > 1 ? ` rowspan="${group.length}"` : '';
