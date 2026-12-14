@@ -7,7 +7,7 @@ const db = openDb(process.env['DB_PATH'] || 'data/sparrow.db');
 migrate(db);
 
 const config = loadMonitoringConfig();
-const companies = config.companies.map((c) => ({ id: c.id, label: c.label }));
+const companies = config.companies.map((c) => ({ id: c.id, label: c.label, productIds: c.products.map((p) => p.id) }));
 
 const host = process.env['HOST'] || '127.0.0.1';
 const port = Number(process.env['PORT'] || 3000);

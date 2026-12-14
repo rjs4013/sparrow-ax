@@ -259,6 +259,25 @@ test('납품요구 화면은 입찰공고 · 관리로 이동하는 링크를 �
   assert.doesNotMatch(body, />계약</);
 });
 
+// ---- 로고 ----
+test('로고: 정적 파일을 PNG로 제공하고, 모든 화면 머리글에 넣으며, CSP는 같은 출처 이미지만 허용한다', async () => {
+  const { get } = setupD();
+  const logo = await get('/assets/sparrow-logo.png');
+  assert.equal(logo.statusCode, 200);
+  assert.equal(logo.headers['content-type'], 'image/png');
+  assert.equal(logo.headers['x-content-type-options'], 'nosniff');
+  assert.match(logo.headers['cache-control'] as string, /max-age=/);
+  assert.equal(logo.rawPayload.subarray(1, 4).toString(), 'PNG');
+  assert.equal((await get('/assets/other.png')).statusCode, 404);
+  assert.equal((await get('/assets/..%2Fserver.ts')).statusCode, 404);
+  for (const url of ['/deliveries', '/market', '/bids', '/admin']) {
+    const res = await get(url);
+    assert.match(res.body, /<h1><img class="logo" src="\/assets\/sparrow-logo\.png" alt="SPARROW"><span>경쟁사 모니터링<\/span><\/h1>/, url);
+    assert.match(res.headers['content-security-policy'] as string, /img-src 'self'/, url);
+    assert.match(res.headers['content-security-policy'] as string, /default-src 'none'/, url);
+  }
+});
+
 // ---- 시장 통계 화면 ----
 const mRow = (over: Partial<MarketRow> = {}): MarketRow => ({
   dlvrReqNo: 'M1', chgOrd: 0, prdctSno: '1', corpName: '판매사', maker: '스패로우', receivedDate: '2026-12-05', demanderCode: '111', demanderName: '가 기관',
@@ -269,7 +288,9 @@ function setupM(rows: MarketRow[] = []) {
   const db = openDb(':memory:');
   migrate(db);
   upsertMarket(db, rows, '2026-12-14T00:00:00Z');
-  const app = buildServer({ db, companies, today: () => '2026-12-14' });
+  // 시장 통계는 확인 대상 제품(업체 설정의 제품 목록)만 대상이다: 스패로우는 P1, 나일소프트는 P2.
+  const marketCompanies = [{ id: 'sparrow', label: '스패로우', productIds: ['P1'] }, { id: 'nilesoft', label: '나일소프트', productIds: ['P2'] }];
+  const app = buildServer({ db, companies: marketCompanies, today: () => '2026-12-14' });
   return { db, app, get: (url: string) => app.inject({ method: 'GET', url }) };
 }
 
@@ -291,9 +312,10 @@ test('시장 통계 화면: 시장 전체 · 스패로우 · 경쟁사 금액과
   assert.match(res.headers['content-security-policy'] as string, /default-src 'none'/);
   const body = res.body;
   assert.match(body, /2026-12-01 ~ 2026-12-31/);
-  assert.match(body, /시장 전체/);
-  assert.match(body, /16\.0억원/); // 6억 + 3억 + 7억
-  assert.match(body, /37\.5%/); // 스패로우 점유율 = 6 / 16
+  assert.match(body, /시장 \(확인 대상 제품\)/);
+  assert.match(body, /9\.0억원/); // 6억 + 3억 (안랩 7억은 확인 대상 제품이 아니라 제외)
+  assert.match(body, /66\.7%/); // 스패로우 점유율 = 6 / 9
+  assert.doesNotMatch(body, /16\.0억원/);
   // 12월은 진행 중(오늘 2026-12-14, 데이터는 어제까지)이라 끝난 달과 단순 비교하지 않는다.
   assert.doesNotMatch(body, /[▲▼]/);
   assert.match(body, /진행 중인 기간이라 직전 대비는 표시하지 않습니다/);
@@ -303,8 +325,8 @@ test('시장 통계 화면: 끝난 기간은 직전 기간 대비 증감을 보�
   const { get } = setupM(marketRows());
   const body = (await get('/market?view=month&date=2026-11-15')).body;
   assert.match(body, /2026-11-01 ~ 2026-11-30/);
-  assert.match(body, /5\.0억원/); // 11월 시장: 스패로우 4억 + 안랩 1억
-  assert.match(body, /80\.0%/); // 스패로우 점유율
+  assert.match(body, /4\.0억원/); // 11월 시장: 스패로우 4억(안랩 1억은 제외)
+  assert.match(body, /100\.0%/); // 스패로우 점유율
   assert.match(body, /▲ 100\.0%/); // 10월(2억) 대비 11월(4억)
   assert.doesNotMatch(body, /진행 중인 기간이라/);
 });
@@ -316,16 +338,22 @@ test('시장 통계 화면: 경쟁사 비교 표는 모니터링 업체를 금�
   assert.ok(section.indexOf('스패로우') < section.indexOf('나일소프트'));
   assert.match(section, /<tr class="ours">/);
   assert.match(section, /600,000,000/);
-  assert.match(section, /18\.8%/); // 나일소프트 3 / 16
+  assert.match(section, /33\.3%/); // 나일소프트 3 / 9
 });
 
-test('시장 통계 화면: 제조사 순위에 모니터링 대상이 아닌 제조사는 새 경쟁사 후보로 표시한다', async () => {
-  const { get } = setupM(marketRows());
+test('시장 통계 화면: 시장은 확인 대상 제품만이다 (모니터링 업체가 아닌 제조사 · 목록 밖 제품은 제외)', async () => {
+  const rows = [
+    ...marketRows(),
+    mRow({ dlvrReqNo: 'OUT', productId: 'NEW', productName: '보안소프트웨어, 스패로우, 목록밖신제품', amount: 100_000_000 }), // 스패로우 제조사이지만 확인 대상이 아닌 제품
+  ];
+  const { get } = setupM(rows);
   const body = (await get('/market?view=month&date=2026-12-14')).body;
   const section = body.slice(body.indexOf('제조사 순위'), body.indexOf('상위 수요기관'));
-  assert.ok(section.indexOf('안랩') < section.indexOf('스패로우')); // 금액 순(안랩 7억 > 스패로우 6억)
-  assert.match(section, /안랩[\s\S]*새 경쟁사 후보/);
-  assert.match(section, /스패로우[\s\S]*우리/);
+  assert.match(section, /스패로우/);
+  assert.doesNotMatch(section, /안랩/);
+  assert.doesNotMatch(body, /목록밖신제품/);
+  assert.match(body, /9\.0억원/); // 6억 + 3억 그대로: 목록 밖 1억도 빠진다
+  assert.match(body, /확인 대상 제품/); // 범위 안내
 });
 
 test('시장 통계 화면: 상위 수요기관 · 제품은 고른 업체 기준이고 기본은 스패로우다', async () => {
@@ -346,24 +374,31 @@ test('시장 통계 화면: 최근 6개월 추이에 월별 시장 금액 · 스
   const body = (await get('/market?view=month&date=2026-12-14')).body;
   const section = body.slice(body.indexOf('최근 6개월'));
   for (const month of ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12']) assert.match(section, new RegExp(month), month);
-  assert.match(section, /80\.0%/); // 11월: 스패로우 4억 / 시장 5억
+  assert.match(section, /100\.0%/); // 11월: 스패로우 4억 / 시장 4억(안랩 1억은 확인 대상이 아니라 제외)
   assert.match(section, /2026-12<span class="muted"> \(진행 중\)<\/span>/); // 오늘이 속한 달은 부분 값
   assert.doesNotMatch(section, /2026-11<span/);
 });
 
 test('시장 통계 화면: 데이터의 HTML은 이스케이프되고, 데이터가 없으면 안내를 보여 주며, 잘못된 조건은 400이다', async () => {
+  // 시장 통계에는 확인 대상 제품(P1)만 나오므로 악성 문자열은 그 제품의 수요기관 · 제품 이름 · 유형에 넣는다.
   const xss = setupM([
-    mRow({ dlvrReqNo: 'X1', maker: '<script>alert(1)</script>' }), // 제조사 순위 칸
-    mRow({ dlvrReqNo: 'X2', demanderName: '<img src=x onerror=alert(2)>', demanderKind: '<b>유형</b>', productName: '<svg onload=alert(3)>', productId: '<i>id</i>' }), // 스패로우의 상위 수요기관 · 제품 카드
+    mRow({ dlvrReqNo: 'X2', demanderName: '<img src=x onerror=alert(2)>', demanderKind: '<b>유형</b>', productName: '<svg onload=alert(3)>' }), // 스패로우의 상위 수요기관 · 제품 카드
   ]);
   const body = (await xss.get('/market?view=month&date=2026-12-14')).body;
-  assert.doesNotMatch(body, /<script>alert\(1\)/);
   assert.doesNotMatch(body, /<img src=x/);
   assert.doesNotMatch(body, /<svg onload/);
-  assert.doesNotMatch(body, /<b>유형|<i>id/);
-  assert.match(body, /&lt;script&gt;/);
+  assert.doesNotMatch(body, /<b>유형/);
   assert.match(body, /&lt;img src=x/); // 수요기관 이름이 실제로 화면에 나왔고 이스케이프되었다
   assert.match(body, /&lt;svg onload/);
+
+  // 업체 표시 이름도 이스케이프된다(설정 값이지만 화면에 그대로 나온다).
+  const evil = openDb(':memory:');
+  migrate(evil);
+  upsertMarket(evil, [mRow({ maker: '<script>alert(9)</script>' })], '2026-12-14T00:00:00Z');
+  const evilApp = buildServer({ db: evil, companies: [{ id: 'sparrow', label: '<script>alert(9)</script>', productIds: ['P1'] }], today: () => '2026-12-14' });
+  const evilBody = (await evilApp.inject({ method: 'GET', url: '/market?view=month&date=2026-12-14' })).body;
+  assert.doesNotMatch(evilBody, /<script>alert\(9\)/);
+  assert.match(evilBody, /&lt;script&gt;alert\(9\)/);
 
   const empty = setupM();
   const res = await empty.get('/market?view=month&date=2026-12-14');
