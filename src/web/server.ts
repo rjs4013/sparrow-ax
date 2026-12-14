@@ -9,7 +9,7 @@ import { confirmedOnly, OUR_COMPANY_ID } from '../dashboard/market.ts';
 import { groupDeliveries, isResale, listDeliveries, makerName, type DeliveryRow } from '../db/deliveries.ts';
 import { listMarket } from '../db/market.ts';
 import { buildWorkbook, exportFileName } from '../export/excel.ts';
-import { addDays, periodRange, shiftPeriod, todayKst, type PeriodView } from '../filters/dates.ts';
+import { addDays, periodRange, shiftPeriod, shiftYear, todayKst, yearRange, type PeriodView } from '../filters/dates.ts';
 import { dashboardHtml, TREND_COUNT, type DashItem } from './dashboard.ts';
 import { marketBody } from './market.ts';
 import { esc, won } from './html.ts';
@@ -24,11 +24,17 @@ export interface ServerOptions {
   keywords?: string[];
 }
 
-const VIEWS: { view: PeriodView; label: string }[] = [
+// 연 단위는 시장 통계 화면에만 있다.
+type ViewKey = PeriodView | 'year';
+const rangeOf = (view: ViewKey, date: string): { from: string; to: string } => (view === 'year' ? yearRange(date) : periodRange(view, date));
+const shiftOf = (view: ViewKey, date: string, direction: -1 | 1): string => (view === 'year' ? shiftYear(date, direction) : shiftPeriod(view, date, direction));
+
+const VIEWS: { view: ViewKey; label: string }[] = [
   { view: 'day', label: '일' },
   { view: 'week', label: '주' },
   { view: 'month', label: '월' },
 ];
+const MARKET_VIEWS: { view: ViewKey; label: string }[] = [...VIEWS, { view: 'year', label: '년' }];
 
 // RFC 5987 filename*: encodeURIComponent가 인코딩하지 않는 ' ( ) * 도 퍼센트 인코딩한다.
 const encodeRfc5987 = (s: string): string => encodeURIComponent(s).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
@@ -77,7 +83,7 @@ const PATH: Record<Page, string> = { deliveries: '/deliveries', market: '/market
 const PAGE_LABEL: Record<Page, string> = { deliveries: '납품요구', market: '시장 통계', bids: '입찰공고' };
 
 // extra: 화면별 추가 조회 조건(입찰공고의 수요기관 · 키워드). 빈 값은 싣지 않는다.
-function href(page: Page, view: PeriodView, date: string, company: string, extra: Record<string, string> = {}): string {
+function href(page: Page, view: ViewKey, date: string, company: string, extra: Record<string, string> = {}): string {
   const q = [
     `view=${view}`, `date=${date}`, ...(company === '' ? [] : [`company=${encodeURIComponent(company)}`]),
     ...Object.entries(extra).filter(([, v]) => v !== '').map(([k, v]) => `${k}=${encodeURIComponent(v)}`),
@@ -147,7 +153,7 @@ function idChips(hasId: boolean, verified: boolean, idConflict: boolean): string
 }
 
 interface Shell {
-  page: Page; view: PeriodView; date: string; company: string; companies: { id: string; label: string }[];
+  page: Page; view: ViewKey; date: string; company: string; companies: { id: string; label: string }[];
   range: { from: string; to: string };
   title: string; summary: string; body: string; note: string;
   // 본문 카드 아래에 이어 붙이는 카드(입찰공고 화면의 낙찰정보 목록), 위에 놓는 영역(입찰 · 낙찰 대시보드).
@@ -157,14 +163,17 @@ interface Shell {
   controls?: string; extra?: Record<string, string>;
   // 본문이 자체 카드들을 가질 때 바깥 카드를 두지 않는다.
   bare?: boolean;
+  // 기간 탭 목록(기본 일/주/월, 시장 통계는 연 단위까지).
+  views?: { view: ViewKey; label: string }[];
 }
 
 // 납품요구 · 입찰공고 두 화면의 공통 뼈대: 화면 이동 탭, 기간 선택, 조회 조건(수집 상태는 관리 화면에만 있다).
 function shell(s: Shell): string {
   const { page, view, date, company } = s;
   const extra = s.extra ?? {};
-  const pages = pagesBar(page, (p) => href(p, view, date, company));
-  const tabs = VIEWS.map((v) => `<a class="${v.view === view ? 'on' : ''}" href="${esc(href(page, v.view, date, company, extra))}">${v.label}</a>`).join('');
+  // 상단 탭: 연 단위가 없는 다른 화면으로는 월 보기로 바꿔 보낸다.
+  const pages = pagesBar(page, (p) => href(p, view === 'year' && p !== 'market' ? 'month' : view, date, company));
+  const tabs = (s.views ?? VIEWS).map((v) => `<a class="${v.view === view ? 'on' : ''}" href="${esc(href(page, v.view, date, company, extra))}">${v.label}</a>`).join('');
   const exportHref = `/export.xlsx?date=${date}${company === '' ? '' : `&company=${encodeURIComponent(company)}`}`;
   const options = [{ id: '', label: '전체 업체' }, ...s.companies]
     .map((c) => `<option value="${esc(c.id)}"${c.id === company ? ' selected' : ''}>${esc(c.label)}</option>`).join('');
@@ -174,7 +183,7 @@ ${HEADER}
 <div class="pages row">${pages}</div>
 <div class="card"><form method="get" action="${PATH[page]}" class="row"><input type="hidden" name="view" value="${view}"><input type="hidden" name="date" value="${esc(date)}">
 <span class="tabs row">${tabs}</span>
-<span class="nav row"><a href="${esc(href(page, view, shiftPeriod(view, date, -1), company, extra))}">← 이전</a><a href="${esc(href(page, view, shiftPeriod(view, date, 1), company, extra))}">다음 →</a></span>
+<span class="nav row"><a href="${esc(href(page, view, shiftOf(view, date, -1), company, extra))}">← 이전</a><a href="${esc(href(page, view, shiftOf(view, date, 1), company, extra))}">다음 →</a></span>
 ${s.controls ?? `<select name="company" aria-label="업체">${options}</select>`}<button type="submit">조회</button>
 ${s.controls ? '' : `<a class="dl" href="${esc(exportHref)}" title="고른 날짜가 속한 달 전체를 엑셀로 내려받습니다">엑셀 내보내기</a>`}
 <span class="grow"></span><b>${esc(s.range.from)} ~ ${esc(s.range.to)}</b><span class="muted">${esc(s.summary)}</span></form></div>
@@ -358,26 +367,41 @@ export function buildServer(opts: ServerOptions = {}) {
     // 일/주/월 기간은 최초 접수일자 기준이고, 업체는 상위 수요기관 · 제품의 대상이다(기본은 스패로우).
     app.get('/market', async (req, reply) => {
       const q = req.query as Record<string, string | undefined>;
-      const cond = parseConditions({ ...(q['view'] === undefined ? {} : { view: q['view'] }), ...(q['date'] === undefined ? {} : { date: q['date'] }) });
+      // 연 단위는 이 화면에만 있다: 날짜 · 업체 검증은 공통 함수로 하고 view만 따로 본다.
+      const isYear = q['view'] === 'year';
+      const base = parseConditions({ ...(q['view'] === undefined || isYear ? {} : { view: q['view'] }), ...(q['date'] === undefined ? {} : { date: q['date'] }) });
+      const cond = base === null ? null : { ...base, view: (isYear ? 'year' : base.view) as ViewKey };
       const ourId = companies.some((c) => c.id === OUR_COMPANY_ID) ? OUR_COMPANY_ID : (companies[0]?.id ?? '');
       const selectedId = q['company'] ?? ourId;
       if (!cond || (selectedId !== '' && !companies.some((c) => c.id === selectedId))) return reply.code(400).type('text/plain; charset=utf-8').send(BAD);
       const { view, date } = cond;
-      const range = periodRange(view, date);
+      const range = rangeOf(view, date);
       // 시장은 확인 대상 제품만이다(보안 소프트웨어 분류 전체가 아니다).
       const load = (r: { from: string; to: string }) => confirmedOnly(listMarket(db, r), companies);
       const rows = load(range);
-      const previous = load(periodRange(view, shiftPeriod(view, date, -1)));
-      // 최근 6개월(고른 날짜가 속한 달까지), 오래된 달부터.
+      const previous = load(rangeOf(view, shiftOf(view, date, -1)));
+      // 월별 추이는 최신 달부터: 연 단위는 그 해의 달(오늘이 속한 달까지), 그 밖에는 고른 날짜가 속한 달까지 최근 6개월.
+      const todayMonth = today().slice(0, 7);
       const months: { month: string; rows: ReturnType<typeof listMarket> }[] = [];
-      for (let d = date, i = 0; i < 6; i++, d = shiftPeriod('month', d, -1)) {
-        const r = periodRange('month', d);
-        months.unshift({ month: r.from.slice(0, 7), rows: load(r) });
+      let trendTitle = '최근 6개월 추이';
+      if (view === 'year') {
+        const year = date.slice(0, 4);
+        trendTitle = `${year}년 월별 추이`;
+        for (let m = 12; m >= 1; m--) {
+          const month = `${year}-${String(m).padStart(2, '0')}`;
+          if (month > todayMonth) continue;
+          months.push({ month, rows: load(periodRange('month', `${month}-01`)) });
+        }
+      } else {
+        for (let d = date, i = 0; i < 6; i++, d = shiftPeriod('month', d, -1)) {
+          const r = periodRange('month', d);
+          months.push({ month: r.from.slice(0, 7), rows: load(r) });
+        }
       }
-      const { summary, body } = marketBody({ rows, previous, months, companies, ourId, selectedId, inProgress: range.to >= today(), todayMonth: today().slice(0, 7) });
+      const { summary, body } = marketBody({ rows, previous, months, companies, ourId, selectedId, inProgress: range.to >= today(), todayMonth, trendTitle });
       const controls = `<select name="company" aria-label="업체">${companies.map((c) => `<option value="${esc(c.id)}"${c.id === selectedId ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`;
       const html = shell({
-        page: 'market', view, date, company: '', companies: [], range, title: '시장 통계', summary, body, bare: true, controls, extra: { company: selectedId },
+        page: 'market', view, date, company: '', companies: [], range, title: '시장 통계', summary, body, bare: true, views: MARKET_VIEWS, controls, extra: { company: selectedId },
         note: '시장은 나라장터쇼핑몰 납품요구 중 보안 소프트웨어 분류(43233205)에서 모니터링 업체의 확인 대상 제품만 모은 것이며(분류 전체가 아닙니다), 직접 계약 · 입찰은 포함하지 않습니다. 제조사는 규격명의 둘째 항목이며 금액은 변경 차수를 반영한 값(취소는 0)입니다. 기간은 최초 접수일자 기준이고 "직전 대비"는 바로 앞 같은 길이의 기간과 비교합니다.',
       });
       return reply

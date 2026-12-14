@@ -1,4 +1,4 @@
-import { compareCompanies, marketTotals, monthlyShare, percent, ranking, topDemanders, topProducts, type Company } from '../dashboard/market.ts';
+import { compareCompanies, marketTotals, monthlyShare, percent, ranking, topDemanders, type Company } from '../dashboard/market.ts';
 import type { MarketRow } from '../db/market.ts';
 import { esc, won } from './html.ts';
 
@@ -13,8 +13,10 @@ export interface MarketInput {
   selectedId: string;
   // 기간이 아직 끝나지 않았는가(수집은 어제까지라 오늘이 속한 기간). 그러면 끝난 직전 기간과 단순 비교하지 않는다.
   inProgress: boolean;
-  // 오늘이 속한 달(YYYY-MM). 6개월 추이에서 이 달은 어제까지의 부분 값이라 표시한다.
+  // 오늘이 속한 달(YYYY-MM). 월별 추이에서 이 달은 어제까지의 부분 값이라 표시한다.
   todayMonth: string;
+  // 월별 추이 카드의 제목(최근 6개월 또는 연 단위의 "N년 월별 추이"). months는 최신 달부터 주어진다.
+  trendTitle: string;
 }
 
 const RANK_TOP = 10;
@@ -81,16 +83,11 @@ ${BAR_NOTE}</div>`;
 
 function topCards(input: MarketInput, label: string): string {
   const demanders = topDemanders(input.rows, label, LIST_TOP);
-  const products = topProducts(input.rows, label, LIST_TOP);
   const dem = demanders.length === 0
     ? empty('선택 기간의 실적이 없습니다.')
     : `<table class="compact"><thead><tr><th>수요기관</th><th class="num">금액(원)</th><th class="num">납품요구</th></tr></thead><tbody>${demanders
       .map((d) => `<tr><td>${esc(d.name)}<div class="muted">${esc(d.kind)}</div></td><td class="num">${won(d.amount)}</td><td class="num">${won(d.requests)}</td></tr>`).join('')}</tbody></table>`;
-  const prod = products.length === 0
-    ? empty('선택 기간의 실적이 없습니다.')
-    : `<table class="compact"><thead><tr><th>제품</th><th class="num">수량</th><th class="num">금액(원)</th></tr></thead><tbody>${products
-      .map((p) => `<tr><td>${esc(p.name)}<div class="muted">${esc(p.productId)}</div></td><td class="num">${won(p.qty)}</td><td class="num">${won(p.amount)}</td></tr>`).join('')}</tbody></table>`;
-  return `<div class="grid"><div class="card"><h2>${esc(label)} 상위 수요기관</h2>${dem}</div><div class="card"><h2>${esc(label)} 상위 제품</h2>${prod}</div></div>`;
+  return `<div class="card"><h2>${esc(label)} 상위 수요기관</h2>${dem}</div>`;
 }
 
 function monthly(input: MarketInput, ourLabel: string): string {
@@ -99,7 +96,7 @@ function monthly(input: MarketInput, ourLabel: string): string {
   const rows = series
     .map((s) => `<tr><td>${esc(s.month)}${s.month === input.todayMonth ? '<span class="muted"> (진행 중)</span>' : ''}</td><td class="num">${won(s.market)}</td><td class="num">${won(s.ours)}</td>${shareCell(s.share, max)}</tr>`)
     .join('');
-  return `<div class="card"><h2>최근 6개월 추이 (${esc(ourLabel)} 점유율)</h2><div class="tablewrap"><table class="compact"><thead><tr><th>월</th><th class="num">시장 금액(원)</th><th class="num">${esc(ourLabel)} 금액(원)</th><th>점유율</th></tr></thead><tbody>${rows}</tbody></table></div>${BAR_NOTE}</div>`;
+  return `<div class="card"><h2>${esc(input.trendTitle)} (${esc(ourLabel)} 점유율)</h2><div class="tablewrap"><table class="compact"><thead><tr><th>월</th><th class="num">시장 금액(원)</th><th class="num">${esc(ourLabel)} 금액(원)</th><th>점유율</th></tr></thead><tbody>${rows}</tbody></table></div>${BAR_NOTE}</div>`;
 }
 
 // 시장 통계 본문. 선택 기간에 시장 데이터가 하나도 없으면 안내만 보여 준다.

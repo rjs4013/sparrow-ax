@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { MarketRow } from '../db/market.ts';
-import { compareCompanies, confirmedOnly, makerStats, marketTotals, monthlyShare, percent, ranking, topDemanders, topProducts } from './market.ts';
+import { compareCompanies, confirmedOnly, makerStats, marketTotals, monthlyShare, percent, ranking, topDemanders } from './market.ts';
 
 const row = (over: Partial<MarketRow> = {}): MarketRow => ({
   dlvrReqNo: 'R1', chgOrd: 0, prdctSno: '1', corpName: '판매사', maker: '스패로우', receivedDate: '2026-12-01',
@@ -89,7 +89,7 @@ test('ranking: 제조사 순위 상위 N + 나머지, 모니터링 · 우리 표
   assert.deepEqual(ranking([], companies, 5, 'sparrow'), { rows: [], rest: { makers: 0, amount: 0, share: 0 } });
 });
 
-test('topDemanders · topProducts: 선택한 제조사의 수요기관 · 제품을 금액 큰 순으로 상위 N개', () => {
+test('topDemanders: 선택한 제조사의 수요기관을 금액 큰 순으로 상위 N개', () => {
   const rows = [
     row({ dlvrReqNo: 'A', demanderCode: '111', demanderName: '가 기관', amount: 100, productId: 'P1', productName: '제품일', qty: 2 }),
     row({ dlvrReqNo: 'B', demanderCode: '111', demanderName: '가 기관', amount: 300, productId: 'P2', productName: '제품이', qty: 1 }),
@@ -100,8 +100,8 @@ test('topDemanders · topProducts: 선택한 제조사의 수요기관 · 제품
     { name: '가 기관', kind: '중앙행정기관', amount: 400, requests: 2 },
     { name: '코드 없는 기관', kind: '중앙행정기관', amount: 50, requests: 1 },
   ]);
-  assert.deepEqual(topProducts(rows, '스패로우', 1), [{ productId: 'P2', name: '제품이', amount: 300, qty: 1 }]);
-  assert.deepEqual(topProducts(rows, '없는제조사', 5), []);
+  assert.deepEqual(topDemanders(rows, '스패로우', 1), [{ name: '가 기관', kind: '중앙행정기관', amount: 400, requests: 2 }]);
+  assert.deepEqual(topDemanders(rows, '없는제조사', 5), []);
 });
 
 test('monthlyShare: 월별 시장 금액 · 우리 금액 · 점유율', () => {

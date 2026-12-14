@@ -91,6 +91,17 @@ export function periodRange(view: PeriodView, date: IsoDate): { from: IsoDate; t
   return { from: `${date.slice(0, 7)}-01`, to: monthEnd(date) };
 }
 
+// 연: 1월 1일 ~ 12월 31일. 시장 통계의 연 단위 보기에만 쓴다(PeriodView에는 넣지 않아 다른 화면에 영향이 없다).
+export function yearRange(date: IsoDate): { from: IsoDate; to: IsoDate } {
+  const year = date.slice(0, 4);
+  return { from: `${year}-01-01`, to: `${year}-12-31` };
+}
+
+// 한 해 앞 · 뒤의 1월 1일.
+export function shiftYear(date: IsoDate, direction: -1 | 1): IsoDate {
+  return `${Number(date.slice(0, 4)) + direction}-01-01`;
+}
+
 // 이전(-1) · 다음(1) 기간의 기준일. 월은 항상 그 달 1일을 돌려준다.
 export function shiftPeriod(view: PeriodView, date: IsoDate, direction: -1 | 1): IsoDate {
   if (view === 'day') return addDays(date, direction);
