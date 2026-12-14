@@ -7,7 +7,7 @@
 
 ## 기술 스택 (사람 승인, WO-20261028-03)
 Node 24 + TypeScript(`tsc --noEmit`으로 타입 검사, 실행은 Node의 타입 제거), SQLite(`node:sqlite` 내장), Fastify, 테스트는 `node:test`.
-엑셀 내보내기용 `exceljs`는 WO-20261028-13에서 설치했다(`npm audit`은 `exceljs` 하위 `uuid`의 중간 등급 2건을 알리지만 게이트 기준인 high 이상은 아니다). 운영 환경은 미정이라 로컬 실행 기준이고 수집은 CLI 명령 + 외부 스케줄러로 붙일 예정이다.
+엑셀 내보내기용 `exceljs`는 WO-20261028-13에서 설치했다(`npm audit`은 `exceljs` 하위 의존성의 중간 등급 6건을 알리지만 게이트 기준인 high 이상은 아니다. `exceljs`가 쓰는 `unzipper`의 high 취약점(Zip Slip, 압축 해제 기능)은 `package.json`의 `overrides`로 `unzipper`를 0.12.5로 고정해 해소했다 — WO-20261214-02. 이 저장소는 압축을 풀거나 외부 엑셀을 읽지 않는다. `exceljs`의 요구 범위 밖 버전이므로 `exceljs`를 올리거나 바꿀 때 이 `overrides`를 다시 검토한다). 운영 환경은 미정이라 로컬 실행 기준이고 수집은 CLI 명령 + 외부 스케줄러로 붙일 예정이다.
 코드는 `import type`과 `.ts` 확장자 import를 쓰고, 열거형 · 네임스페이스 등 타입 제거로 지워지지 않는 문법은 쓰지 않는다(`erasableSyntaxOnly`).
 
 ## 핵심 개념
