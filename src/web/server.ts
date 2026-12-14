@@ -4,10 +4,13 @@ import { trendBuckets } from '../dashboard/stats.ts';
 import { firstAwardDate, listAwards, type AwardView } from '../db/awards.ts';
 import { firstNoticeDate, listBids, type BidRow } from '../db/bids.ts';
 import { lastRunByKind, type RunKind, type RunRecord } from '../db/contracts.ts';
+import { OUR_COMPANY_ID } from '../dashboard/market.ts';
 import { groupDeliveries, isResale, listDeliveries, makerName, type DeliveryRow } from '../db/deliveries.ts';
+import { listMarket } from '../db/market.ts';
 import { buildWorkbook, exportFileName } from '../export/excel.ts';
 import { addDays, periodRange, shiftPeriod, todayKst, type PeriodView } from '../filters/dates.ts';
 import { dashboardHtml, TREND_COUNT, type DashItem } from './dashboard.ts';
+import { marketBody } from './market.ts';
 import { esc, won } from './html.ts';
 
 export interface ServerOptions {
@@ -29,29 +32,42 @@ const VIEWS: { view: PeriodView; label: string }[] = [
 const encodeRfc5987 = (s: string): string => encodeURIComponent(s).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
 
 const CSS = `
-:root{--bg:#f7f7f5;--fg:#1f2328;--muted:#6a7078;--card:#fff;--line:#e2e3e0;--accent:#1d5fd0;--ok:#15803d;--bad:#b42318;--warn:#b45309;--chip:#eef1f6}
-@media (prefers-color-scheme:dark){:root{--bg:#14161a;--fg:#e6e8eb;--muted:#9aa1ab;--card:#1c1f25;--line:#2d313a;--accent:#7aa7ff;--ok:#4ade80;--bad:#f87171;--warn:#fbbf24;--chip:#262b34}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI","Malgun Gothic",sans-serif}
-main{max-width:1200px;margin:0 auto;padding:20px 16px 48px}h1{font-size:20px;margin:0 0 12px}h2{font-size:15px;margin:0 0 8px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin-bottom:12px}
+:root{color-scheme:light dark;--bg:#f3f5f9;--fg:#101828;--muted:#667085;--card:#fff;--line:#e5e9f0;--soft:#f7f9fc;--accent:#2f5bea;--ours:#0a7f57;--ours-soft:#e3f5ec;--ok:#15803d;--bad:#c0362c;--warn:#b45309;--warn-soft:#fdf1e3;--chip:#eef1f6;--shadow:0 1px 2px rgba(16,24,40,.04),0 1px 3px rgba(16,24,40,.06)}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1218;--fg:#e7eaf0;--muted:#98a2b3;--card:#171b23;--line:#262c38;--soft:#1b202a;--accent:#7aa2ff;--ours:#34d399;--ours-soft:#14312a;--ok:#4ade80;--bad:#f87171;--warn:#fbbf24;--warn-soft:#3a2d12;--chip:#232936;--shadow:none}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.55 "Pretendard","Noto Sans KR","Malgun Gothic","Apple SD Gothic Neo",system-ui,-apple-system,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased}
+main{max-width:1240px;margin:0 auto;padding:24px 20px 56px}h2{font-size:15px;font-weight:700;letter-spacing:-.01em;margin:0 0 10px}
+h1{display:flex;align-items:center;gap:10px;font-size:20px;font-weight:700;letter-spacing:-.02em;margin:0 0 14px}
+h1::before{content:"S";display:inline-grid;place-items:center;width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,var(--accent),var(--ours));color:#fff;font-size:16px;font-weight:800}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;margin-bottom:14px;box-shadow:var(--shadow)}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.grow{flex:1}.muted{color:var(--muted)}
-.tabs a,.nav a,.pages a,.dl{padding:4px 12px;border:1px solid var(--line);border-radius:6px;color:var(--fg);text-decoration:none;background:var(--card)}
-.tabs a.on,.pages a.on{background:var(--accent);color:#fff;border-color:var(--accent)}.pages{margin-bottom:12px}
-select,button{font:inherit;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg)}
-.status-success{color:var(--ok);font-weight:600}.status-failed{color:var(--bad);font-weight:600}.status-running{color:var(--warn);font-weight:600}.runline{padding:6px 0;border-top:1px solid var(--line)}.runline:first-of-type{border-top:0}
-.tablewrap{overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:900px}
-th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:12px;color:var(--muted);font-weight:600;white-space:nowrap}
-td.num{text-align:right;white-space:nowrap}.chip{display:inline-block;padding:1px 8px;border-radius:999px;background:var(--chip);font-size:12px;margin:0 4px 2px 0;white-space:nowrap}
-.chip.ok{color:var(--ok)}.chip.warn{color:var(--warn)}.empty{padding:28px;text-align:center}
-.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}.grid>.card{margin-bottom:0}.grid+.grid,.grid+.card{margin-top:12px}
-.kpi{display:flex;gap:8px}.kpi-cell{flex:1;text-align:center;padding:8px 4px;border:1px solid var(--line);border-radius:8px}.kpi-cell.on{background:var(--chip);border-color:var(--accent)}.kpi-n{font-size:24px;font-weight:700;line-height:1.2}
-tbody.grp tr:last-child td{border-bottom:2px solid var(--line)}table.compact{min-width:0}.bar{height:6px;border-radius:3px;background:var(--accent);opacity:.55;margin-top:3px}td.heat{min-width:48px}.up{color:var(--ok);font-weight:600}.down{color:var(--bad);font-weight:600}
-@media (max-width:640px){main{padding:12px}}
+.pages{gap:2px;margin:0 0 16px;border-bottom:1px solid var(--line)}
+.pages a{padding:9px 16px;margin-bottom:-1px;border-bottom:2px solid transparent;color:var(--muted);font-weight:600;text-decoration:none}
+.pages a:hover{color:var(--fg)}.pages a.on{color:var(--accent);border-bottom-color:var(--accent)}
+.tabs.row{gap:0}.tabs a{padding:5px 14px;border:1px solid var(--line);margin-left:-1px;color:var(--fg);text-decoration:none;background:var(--card)}
+.tabs a:first-child{margin-left:0;border-radius:8px 0 0 8px}.tabs a:last-child{border-radius:0 8px 8px 0}.tabs a.on{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600}
+.nav a,.dl{padding:5px 12px;border:1px solid var(--line);border-radius:8px;color:var(--fg);text-decoration:none;background:var(--card)}.nav a:hover,.dl:hover{border-color:var(--accent);color:var(--accent)}
+select,button{font:inherit;padding:5px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg)}
+button{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;cursor:pointer}button:hover{filter:brightness(1.08)}
+select:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.status-success{color:var(--ok);font-weight:600}.status-failed{color:var(--bad);font-weight:600}.status-running{color:var(--warn);font-weight:600}.runline{padding:8px 0;border-top:1px solid var(--line)}.runline:first-of-type{border-top:0}
+.tablewrap{overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:900px;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:12px;color:var(--muted);font-weight:600;white-space:nowrap;background:var(--soft)}
+thead th:first-child{border-top-left-radius:8px}thead th:last-child{border-top-right-radius:8px}tbody tr:hover td{background:var(--soft)}
+td.num,th.num{text-align:right;white-space:nowrap}td a{white-space:nowrap}.chip{display:inline-block;padding:2px 9px;border-radius:999px;background:var(--chip);font-size:12px;font-weight:600;margin:0 4px 2px 0;white-space:nowrap}
+.chip.ok{background:var(--ours-soft);color:var(--ours)}.chip.warn{background:var(--warn-soft);color:var(--warn)}.empty{padding:32px;text-align:center}
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}.grid>.card{margin-bottom:0}.grid+.grid,.grid+.card,.card+.grid{margin-top:14px}
+.kpi{display:flex;gap:8px}.kpi-cell{flex:1;text-align:center;padding:10px 4px;border:1px solid var(--line);border-radius:10px}.kpi-cell.on{background:var(--soft);border-color:var(--accent)}.kpi-n{font-size:24px;font-weight:700;line-height:1.2}
+.stats{grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}.stat{padding:16px 18px}.stat-title{font-size:12px;color:var(--muted);font-weight:600}.stat-value{font-size:28px;font-weight:700;letter-spacing:-.02em;margin:4px 0 2px}.stat-sub{font-size:12px;color:var(--muted)}
+.stat.ours{border-color:var(--ours);box-shadow:inset 3px 0 0 var(--ours)}.stat.ours .stat-value{color:var(--ours)}
+tr.ours td{background:var(--ours-soft);font-weight:600}tr.ours:hover td{background:var(--ours-soft)}
+td.share{min-width:150px}td.share span{display:block;font-size:12px}
+tbody.grp tr:last-child td{border-bottom:2px solid var(--line)}table.compact{min-width:0}.bar{height:6px;border-radius:999px;background:linear-gradient(90deg,var(--accent),var(--ours));opacity:.85;margin-top:4px}td.heat{min-width:48px}.up{color:var(--ok);font-weight:600}.down{color:var(--bad);font-weight:600}
+@media (max-width:640px){main{padding:14px 12px 40px}h1{font-size:18px}.stat-value{font-size:24px}.pages a{padding:8px 12px}.grid{grid-template-columns:1fr}}
 `;
 
-type Page = 'deliveries' | 'bids';
-const PATH: Record<Page, string> = { deliveries: '/deliveries', bids: '/bids' };
-const PAGE_LABEL: Record<Page, string> = { deliveries: '납품요구', bids: '입찰공고' };
+type Page = 'deliveries' | 'market' | 'bids';
+const PATH: Record<Page, string> = { deliveries: '/deliveries', market: '/market', bids: '/bids' };
+const PAGE_LABEL: Record<Page, string> = { deliveries: '납품요구', market: '시장 통계', bids: '입찰공고' };
 
 // extra: 화면별 추가 조회 조건(입찰공고의 수요기관 · 키워드). 빈 값은 싣지 않는다.
 function href(page: Page, view: PeriodView, date: string, company: string, extra: Record<string, string> = {}): string {
@@ -108,9 +124,9 @@ ${groups}
 </main></body></html>`;
 }
 
-// 화면 이동 탭(납품요구 · 입찰공고 · 관리). active가 null이면 관리 화면이다.
+// 화면 이동 탭(납품요구 · 시장 통계 · 입찰공고 · 관리). active가 null이면 관리 화면이다.
 function pagesBar(active: Page | null, linkFor: (p: Page) => string): string {
-  const links = (['deliveries', 'bids'] as Page[])
+  const links = (['deliveries', 'market', 'bids'] as Page[])
     .map((p) => `<a class="${p === active ? 'on' : ''}" href="${esc(linkFor(p))}">${PAGE_LABEL[p]}</a>`).join('');
   return `${links}<a class="${active === null ? 'on' : ''}" href="/admin">관리</a>`;
 }
@@ -132,6 +148,8 @@ interface Shell {
   before?: string;
   // 입찰공고 화면처럼 업체 선택 대신 쓰는 조회 조건(선택 상자 HTML)과 그 값(이동 링크에 싣는다). 있으면 업체 선택 · 엑셀 링크는 없다.
   controls?: string; extra?: Record<string, string>;
+  // 본문이 자체 카드들을 가질 때 바깥 카드를 두지 않는다.
+  bare?: boolean;
 }
 
 // 납품요구 · 입찰공고 두 화면의 공통 뼈대: 화면 이동 탭, 기간 선택, 조회 조건(수집 상태는 관리 화면에만 있다).
@@ -154,7 +172,7 @@ ${s.controls ?? `<select name="company" aria-label="업체">${options}</select>`
 ${s.controls ? '' : `<a class="dl" href="${esc(exportHref)}" title="고른 날짜가 속한 달 전체를 엑셀로 내려받습니다">엑셀 내보내기</a>`}
 <span class="grow"></span><b>${esc(s.range.from)} ~ ${esc(s.range.to)}</b><span class="muted">${esc(s.summary)}</span></form></div>
 ${s.before ?? ''}
-<div class="card">${s.body}</div>
+${s.bare ? s.body : `<div class="card">${s.body}</div>`}
 ${s.after ?? ''}
 <p class="muted">${s.note}</p>
 </main></body></html>`;
@@ -317,6 +335,37 @@ export function buildServer(opts: ServerOptions = {}) {
         summary: `${rows.length}건 · 수요기관 ${new Set(rows.map((r) => r.demanderName)).size}곳 · 낙찰 ${awards.length}건`,
         before: dashboard, body: `<h2>입찰공고</h2>${bidsBody(rows)}`, after: `<div class="card"><h2>낙찰정보</h2>${awardsBody(awards)}</div>`, controls, extra: { demander, keyword },
         note: '입찰공고는 공고일자, 낙찰정보는 개찰일자 기준이며 공고명에 필터 키워드(대소문자 무시 포함)가 있는 것만 저장합니다. 입찰공고의 금액은 추정가격입니다(요구사항의 "기초금액"은 입찰공고 응답에는 없고 낙찰정보에는 있습니다). 정정 · 재입찰 공고는 차수가 다른 행이고, 낙찰자는 개찰 며칠 뒤에 확정되어 그 전에는 "낙찰자 미확정"으로 보입니다(다시 받으면 갱신). 한 공고에 낙찰자가 여럿(품목별)이면 처음 만난 낙찰자만 보입니다.',
+      });
+      return reply
+        .type('text/html; charset=utf-8')
+        .header('content-security-policy', CSP)
+        .header('x-content-type-options', 'nosniff')
+        .send(html);
+    });
+
+    // 시장 통계 화면: 보안 소프트웨어 분류 납품요구 전체(모든 판매 업체)에서 시장 · 스패로우 · 경쟁사 금액과 점유율을 보여 준다.
+    // 일/주/월 기간은 최초 접수일자 기준이고, 업체는 상위 수요기관 · 제품의 대상이다(기본은 스패로우).
+    app.get('/market', async (req, reply) => {
+      const q = req.query as Record<string, string | undefined>;
+      const cond = parseConditions({ ...(q['view'] === undefined ? {} : { view: q['view'] }), ...(q['date'] === undefined ? {} : { date: q['date'] }) });
+      const ourId = companies.some((c) => c.id === OUR_COMPANY_ID) ? OUR_COMPANY_ID : (companies[0]?.id ?? '');
+      const selectedId = q['company'] ?? ourId;
+      if (!cond || (selectedId !== '' && !companies.some((c) => c.id === selectedId))) return reply.code(400).type('text/plain; charset=utf-8').send(BAD);
+      const { view, date } = cond;
+      const range = periodRange(view, date);
+      const rows = listMarket(db, range);
+      const previous = listMarket(db, periodRange(view, shiftPeriod(view, date, -1)));
+      // 최근 6개월(고른 날짜가 속한 달까지), 오래된 달부터.
+      const months: { month: string; rows: ReturnType<typeof listMarket> }[] = [];
+      for (let d = date, i = 0; i < 6; i++, d = shiftPeriod('month', d, -1)) {
+        const r = periodRange('month', d);
+        months.unshift({ month: r.from.slice(0, 7), rows: listMarket(db, r) });
+      }
+      const { summary, body } = marketBody({ rows, previous, months, companies, ourId, selectedId, inProgress: range.to >= today(), todayMonth: today().slice(0, 7) });
+      const controls = `<select name="company" aria-label="업체">${companies.map((c) => `<option value="${esc(c.id)}"${c.id === selectedId ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`;
+      const html = shell({
+        page: 'market', view, date, company: '', companies: [], range, title: '시장 통계', summary, body, bare: true, controls, extra: { company: selectedId },
+        note: '시장은 나라장터쇼핑몰 납품요구 중 보안 소프트웨어 분류(43233205) 전체이고, 직접 계약 · 입찰은 포함하지 않습니다. 제조사는 규격명의 둘째 항목이며 금액은 변경 차수를 반영한 값(취소는 0)입니다. 기간은 최초 접수일자 기준이고 "직전 대비"는 바로 앞 같은 길이의 기간과 비교합니다.',
       });
       return reply
         .type('text/html; charset=utf-8')
