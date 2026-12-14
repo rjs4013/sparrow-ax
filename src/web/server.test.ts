@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { finishRun, startRun, upsertContracts, type ContractRow } from '../db/contracts.ts';
+import { finishRun, startRun } from '../db/contracts.ts';
 import { upsertAwards, type AwardRow } from '../db/awards.ts';
 import { upsertBids, type BidRow } from '../db/bids.ts';
 import { upsertDeliveries, type DeliveryRow } from '../db/deliveries.ts';
@@ -16,18 +16,11 @@ test('/health는 200과 ok를 반환한다', async () => {
   await app.close();
 });
 
-const row = (over: Partial<ContractRow> = {}): ContractRow => ({
-  untyNo: 'R26TE00000001', companyId: 'sparrow', companyName: '주식회사 스패로우', bizNo: '1234567890',
-  contractName: '보안 소프트웨어 구매', signedDate: '2026-10-21', registeredAt: '2026-10-21 09:30:00', amount: 1_234_567,
-  contractOrg: '조달청', demanderName: '각 수요기관', demanderPlaceholder: true, method: '제3자단가계약',
-  productIds: ['26181128'], productNames: ['플랫폼 Standard'], verified: true, idConflict: false, ...over,
-});
 const companies = [{ id: 'sparrow', label: '스패로우' }, { id: 'nilesoft', label: '나일소프트' }];
 
-function setup(rows: ContractRow[] = []) {
+function setup() {
   const db = openDb(':memory:');
   migrate(db);
-  upsertContracts(db, rows, '2026-10-29T00:00:00Z');
   const app = buildServer({ db, companies, today: () => '2026-10-29' });
   return { db, app, get: (url: string) => app.inject({ method: 'GET', url }) };
 }
@@ -37,143 +30,58 @@ test('db가 없으면 화면 경로는 없다', async () => {
   assert.equal(res.statusCode, 404);
 });
 
-test('기본 화면은 이번 달 계약을 HTML 표로 보여 준다', async () => {
-  const { get } = setup([row(), row({ untyNo: 'OLD', signedDate: '2026-09-30', contractName: '지난달 계약' })]);
-  const res = await get('/');
-  assert.equal(res.statusCode, 200);
-  assert.match(res.headers['content-type'] as string, /text\/html/);
-  assert.match(res.body, /보안 소프트웨어 구매/);
-  assert.match(res.body, /스패로우/);
-  assert.match(res.body, /1,234,567/);
-  assert.match(res.body, /2026-10-01 ~ 2026-10-31/);
-  assert.doesNotMatch(res.body, /지난달 계약/);
-});
-
-test('일 · 주 · 월 단위와 업체로 거른다', async () => {
-  const { get } = setup([
-    row({ untyNo: 'A', signedDate: '2026-10-29', contractName: '목요일 계약' }),
-    row({ untyNo: 'B', signedDate: '2026-10-26', contractName: '월요일 계약', companyId: 'nilesoft', companyName: '(주)나일소프트' }),
-    row({ untyNo: 'C', signedDate: '2026-10-05', contractName: '초순 계약' }),
-  ]);
-  const day = (await get('/?view=day&date=2026-10-29')).body;
-  assert.match(day, /목요일 계약/);
-  assert.doesNotMatch(day, /월요일 계약/);
-  const week = (await get('/?view=week&date=2026-10-29')).body;
-  assert.match(week, /목요일 계약/);
-  assert.match(week, /월요일 계약/);
-  assert.doesNotMatch(week, /초순 계약/);
-  const onlyNile = (await get('/?view=month&date=2026-10-29&company=nilesoft')).body;
-  assert.match(onlyNile, /월요일 계약/);
-  assert.doesNotMatch(onlyNile, /목요일 계약/);
-});
-
-test('조달청 계약은 수요기관 미공개로, 기관 직접 계약은 기관 이름으로 보여 준다', async () => {
-  const { get } = setup([
-    row({ untyNo: 'P' }),
-    row({ untyNo: 'D', demanderName: '국방과학연구소', demanderPlaceholder: false, contractOrg: '국방과학연구소' }),
-  ]);
-  const body = (await get('/')).body;
-  assert.match(body, /수요기관 미공개/);
-  assert.match(body, /국방과학연구소/);
-});
-
-test('확인 대상 · 식별번호 대조 필요 · 목록 밖 제품을 구분해 표시한다', async () => {
-  const { get } = setup([
-    row({ untyNo: 'V', verified: true, idConflict: false }),
-    row({ untyNo: 'X', verified: true, idConflict: true }),
-    row({ untyNo: 'N', verified: false, productIds: ['77777777'] }),
-  ]);
-  const body = (await get('/')).body;
-  assert.match(body, /확인 대상/);
-  assert.match(body, /대조 필요/);
-  assert.match(body, /목록 밖/);
-});
-
-test('제품이 많으면 앞 2개만 보이고 나머지는 접어 둔다', async () => {
-  const ids = ['10000001', '10000002', '10000003', '10000004'];
-  const { get } = setup([row({ productIds: ids, productNames: ids.map((id) => `제품${id}`) })]);
-  const body = (await get('/')).body;
-  assert.match(body, /외 2개/);
-  assert.match(body, /<details><summary>외 2개<\/summary>10000003 제품10000003<br>10000004 제품10000004<\/details>/);
-  const few = setup([row({ productIds: ['10000001'], productNames: ['제품'] })]);
-  assert.doesNotMatch((await few.get('/')).body, /<details>/);
-});
-
-test('데이터에 들어 있는 HTML은 이스케이프되어 실행되지 않는다', async () => {
-  const { get } = setup([row({ contractName: '<script>alert(1)</script>', productNames: ['<img src=x onerror=alert(2)>'] })]);
-  const res = await get('/');
-  assert.doesNotMatch(res.body, /<script>alert\(1\)/);
-  assert.doesNotMatch(res.body, /<img src=x/);
-  assert.match(res.body, /&lt;script&gt;/);
-  assert.match(res.headers['content-security-policy'] as string, /default-src 'none'/);
-});
-
-test('공동수급 계약의 금액은 합계에 한 번만 더하고, 제품 식별번호가 없으면 목록 밖이라 하지 않는다', async () => {
-  const { get } = setup([
-    row({ untyNo: 'J', companyId: 'sparrow', amount: 1000 }),
-    row({ untyNo: 'J', companyId: 'nilesoft', companyName: '(주)나일소프트', amount: 1000 }),
-    row({ untyNo: 'E', amount: 500, productIds: [], productNames: [], verified: false }),
-  ]);
-  const body = (await get('/')).body;
-  assert.match(body, /3건 · 합계 1,500원/);
-  assert.match(body, /제품 정보 없음/);
-  assert.doesNotMatch(body, /목록 밖/);
-});
-
-test('결과가 없으면 빈 상태 문구를 보여 준다', async () => {
+test('첫 화면(/)은 납품요구 화면으로 이동하고 조회 조건을 그대로 넘긴다 (계약 화면은 없다)', async () => {
   const { get } = setup();
-  assert.match((await get('/')).body, /해당 기간에 수집된 계약이 없습니다/);
+  const plain = await get('/');
+  assert.equal(plain.statusCode, 302);
+  assert.equal(plain.headers['location'], '/deliveries');
+  const withQuery = await get('/?view=week&date=2026-10-29&company=sparrow');
+  assert.equal(withQuery.headers['location'], '/deliveries?view=week&date=2026-10-29&company=sparrow');
+  // 잘못된 조건도 그대로 넘긴다(이동한 화면이 400을 낸다). 주소는 항상 /deliveries로 시작한다.
+  assert.equal((await get('/?view=year')).headers['location'], '/deliveries?view=year');
 });
 
 test('수집 실행 상태: 기록 없음 / 성공 / 실패 사유', async () => {
   const { db, get } = setup();
-  assert.match((await get('/admin')).body, /수집 기록이 없습니다/);
-  const ok = startRun(db, '2026-01-01', '2026-10-28', '2026-10-29T00:00:00Z');
+  assert.match((await get('/admin')).body, /납품요구 수집 기록이 없습니다/);
+  const ok = startRun(db, '2026-01-01', '2026-10-28', '2026-10-29T00:00:00Z', 'dlvr_backfill');
   finishRun(db, ok, { status: 'success', fetched: 420, matched: 11, calls: 21, error: null }, '2026-10-29T00:01:00Z');
   const success = (await get('/admin')).body;
   assert.match(success, /성공/);
   assert.match(success, /2026-01-01 ~ 2026-10-28/);
   assert.match(success, /호출 21회/);
   assert.match(success, /2026-10-29 09:01 한국시간/);
-  const bad = startRun(db, '2026-10-01', '2026-10-28', '2026-10-30T00:00:00Z');
+  const bad = startRun(db, '2026-10-01', '2026-10-28', '2026-10-30T00:00:00Z', 'dlvr_daily');
   finishRun(db, bad, { status: 'failed', fetched: 0, matched: 0, calls: 3, error: '나라장터 API 호출 실패: <b>x</b>' }, '2026-10-30T00:00:05Z');
   const failed = (await get('/admin')).body;
   assert.match(failed, /실패/);
   assert.match(failed, /나라장터 API 호출 실패: &lt;b&gt;x&lt;\/b&gt;/);
   // 수집 상태는 관리 화면에만 보인다(사람 요구, 2026-10-29).
-  for (const url of ['/', '/deliveries', '/bids']) assert.doesNotMatch((await get(url)).body, /마지막 수집 상태|한국시간|npm run collect/, url);
+  for (const url of ['/deliveries', '/bids']) assert.doesNotMatch((await get(url)).body, /마지막 수집 상태|한국시간|npm run collect/, url);
 });
 
 test('이전 · 다음 링크와 단위 전환 링크를 만든다', async () => {
   const { get } = setup();
-  const body = (await get('/?view=month&date=2026-10-29&company=sparrow')).body;
-  assert.match(body, /href="\/\?view=month&amp;date=2026-09-01&amp;company=sparrow"/);
-  assert.match(body, /href="\/\?view=month&amp;date=2026-11-01&amp;company=sparrow"/);
-  assert.match(body, /href="\/\?view=week&amp;date=2026-10-29&amp;company=sparrow"/);
+  const body = (await get('/deliveries?view=month&date=2026-10-29&company=sparrow')).body;
+  assert.match(body, /href="\/deliveries\?view=month&amp;date=2026-09-01&amp;company=sparrow"/);
+  assert.match(body, /href="\/deliveries\?view=month&amp;date=2026-11-01&amp;company=sparrow"/);
+  assert.match(body, /href="\/deliveries\?view=week&amp;date=2026-10-29&amp;company=sparrow"/);
 });
 
 test('잘못된 단위 · 날짜 · 업체는 400이다', async () => {
   const { get } = setup();
-  for (const url of ['/?view=year', '/?date=2026-02-30', '/?date=abc', '/?company=nope']) {
+  for (const url of ['/deliveries?view=year', '/deliveries?date=2026-02-30', '/deliveries?date=abc', '/deliveries?company=nope']) {
     assert.equal((await get(url)).statusCode, 400, url);
   }
 });
 
-test('수집 상태는 매일 증분 · 교차 검증 · 백필을 각각 보여 주고 교차 검증 메모도 보여 준다', async () => {
+test('관리 화면에는 계약 수집 상태가 없다 (계약 화면 · 계약 수집은 쓰지 않는다)', async () => {
   const { db, get } = setup();
-  const b = startRun(db, '2026-01-01', '2026-10-28', '2026-10-29T00:00:00Z', 'backfill');
-  finishRun(db, b, { status: 'success', fetched: 423, matched: 11, calls: 21, error: null }, '2026-10-29T00:01:00Z');
   const d = startRun(db, '2026-10-29', '2026-10-29', '2026-10-30T00:00:00Z', 'daily');
   finishRun(db, d, { status: 'success', fetched: 4200, matched: 1, calls: 7, error: null }, '2026-10-30T00:02:00Z');
-  const v = startRun(db, '2026-10-16', '2026-10-29', '2026-10-31T00:00:00Z', 'verify');
-  finishRun(db, v, { status: 'success', fetched: 40, matched: 2, calls: 4, error: null, note: '교차 검증: 새로 찾은 계약 1건' }, '2026-10-31T00:01:00Z');
   const body = (await get('/admin')).body;
-  assert.match(body, /매일 증분\(등록일시\)/);
-  assert.match(body, /교차 검증/);
-  assert.match(body, /백필\(체결일자\)/);
-  assert.match(body, /새로 찾은 계약 1건/);
-  assert.match(body, /호출 7회/);
-  assert.ok(body.indexOf('매일 증분') < body.indexOf('교차 검증') && body.indexOf('교차 검증') < body.indexOf('백필'));
+  assert.doesNotMatch(body, /계약\(경쟁사\) 수집|매일 증분\(등록일시\)/);
+  assert.doesNotMatch(body, />계약</);
 });
 
 // ---- 납품요구 화면 ----
@@ -270,34 +178,24 @@ test('관리 화면: 납품요구 교차 검증의 마지막 실행과 메모가
   assert.doesNotMatch(body, /납품요구 수집 기록이 없습니다/);
 });
 
-test('계약 · 납품요구 화면은 서로 이동하는 링크를 갖고 수집 상태는 보여 주지 않는다 (수집 상태는 관리 화면에만)', async () => {
-  const { db, get } = setupD();
-  const b = startRun(db, '2026-01-01', '2026-10-28', '2026-10-29T00:00:00Z', 'backfill');
-  finishRun(db, b, { status: 'success', fetched: 423, matched: 11, calls: 21, error: null }, '2026-10-29T00:01:00Z');
-  const contracts = (await get('/?view=month&date=2026-06-15&company=sparrow')).body;
-  assert.match(contracts, /href="\/deliveries\?view=month&amp;date=2026-06-15&amp;company=sparrow"/);
-  assert.doesNotMatch(contracts, /백필\(체결일자\)/);
-  const deliveries = (await get('/deliveries?view=month&date=2026-06-15')).body;
-  assert.match(deliveries, /href="\/\?view=month&amp;date=2026-06-15"/);
-  assert.doesNotMatch(deliveries, /백필\(체결일자\)/);
-  assert.match((await get('/admin')).body, /백필\(체결일자\)/);
+test('납품요구 화면은 입찰공고 · 관리로 이동하는 링크를 갖고 계약 탭은 없다', async () => {
+  const { get } = setupD();
+  const body = (await get('/deliveries?view=month&date=2026-06-15')).body;
+  assert.match(body, /href="\/bids\?view=month&amp;date=2026-06-15"[^>]*>입찰공고/);
+  assert.match(body, /href="\/admin"[^>]*>관리/);
+  assert.doesNotMatch(body, />계약</);
 });
 
 // ---- 엑셀 내보내기 ----
 function setupX() {
   const db = openDb(':memory:');
   migrate(db);
-  upsertContracts(db, [
-    row({ untyNo: 'C1', signedDate: '2026-06-24', contractName: '6월 계약' }),
-    row({ untyNo: 'C2', signedDate: '2026-07-01', contractName: '7월 계약' }),
-    row({ untyNo: 'C3', signedDate: '2026-06-02', contractName: '6월 나일 계약', companyId: 'nilesoft', companyName: '(주)나일소프트' }),
-  ], '2026-10-29T00:00:00Z');
   upsertDeliveries(db, [
     dRow({ dlvrReqNo: 'D1', receivedDate: '2026-06-08', demanderName: '6월 기관' }),
     dRow({ dlvrReqNo: 'D2', receivedDate: '2026-05-31', demanderName: '5월 기관' }),
     dRow({ dlvrReqNo: 'D3', receivedDate: '2026-06-09', companyId: 'sparrow', companyName: '주식회사 스패로우', demanderName: '스패로우 기관' }),
   ], '2026-10-29T00:00:00Z');
-  const app = buildServer({ db, companies, today: () => '2026-06-15', categoryCode: '43233205' });
+  const app = buildServer({ db, companies, today: () => '2026-06-15' });
   return { get: (url: string) => app.inject({ method: 'GET', url }) };
 }
 
@@ -307,7 +205,7 @@ async function load(res: { rawPayload: Buffer }): Promise<ExcelJS.Workbook> {
   return wb;
 }
 
-test('엑셀: 고른 날짜가 속한 달 전체를 두 시트로 내려받는다 (일/주 보기여도 그 달 전체)', async () => {
+test('엑셀: 고른 날짜가 속한 달 전체를 납품요구 시트 하나로 내려받는다 (일/주 보기여도 그 달 전체)', async () => {
   const { get } = setupX();
   const res = await get('/export.xlsx?view=day&date=2026-06-15');
   assert.equal(res.statusCode, 200);
@@ -319,7 +217,7 @@ test('엑셀: 고른 날짜가 속한 달 전체를 두 시트로 내려받는�
   const wb = await load(res);
   const names = (ws: ExcelJS.Worksheet) => ws.getColumn(3).values.slice(2);
   assert.deepEqual(names(wb.getWorksheet('납품요구')!).sort(), ['6월 기관', '스패로우 기관']);
-  assert.equal(wb.getWorksheet('계약')!.rowCount, 3); // 머리글 + 6월 계약 2건
+  assert.deepEqual(wb.worksheets.map((w) => w.name), ['납품요구']); // 계약 시트는 없다
 });
 
 test('엑셀: 업체를 고르면 그 업체만, 파일명에 업체 이름이 붙는다', async () => {
@@ -328,7 +226,6 @@ test('엑셀: 업체를 고르면 그 업체만, 파일명에 업체 이름이 �
   assert.match(res.headers['content-disposition'] as string, new RegExp(encodeURIComponent('경쟁사_실적_2026-06_스패로우.xlsx')));
   const wb = await load(res);
   assert.deepEqual(wb.getWorksheet('납품요구')!.getColumn(3).values.slice(2), ['스패로우 기관']);
-  assert.deepEqual(wb.getWorksheet('계약')!.getColumn(4).values.slice(2), ['6월 계약']);
 });
 
 test('엑셀: 잘못된 조건은 400, db가 없으면 경로가 없다', async () => {
@@ -339,19 +236,16 @@ test('엑셀: 잘못된 조건은 400, db가 없으면 경로가 없다', async 
   assert.equal((await buildServer().inject({ method: 'GET', url: '/export.xlsx' })).statusCode, 404);
 });
 
-test('두 화면에 엑셀 내보내기 링크가 있고 화면 조건(날짜 · 업체)을 그대로 싣는다', async () => {
+test('납품요구 화면에 엑셀 내보내기 링크가 있고 화면 조건(날짜 · 업체)을 그대로 싣는다', async () => {
   const { get } = setupX();
-  const contracts = (await get('/?view=week&date=2026-06-15&company=sparrow')).body;
   const deliveries = (await get('/deliveries?view=day&date=2026-06-15&company=sparrow')).body;
-  for (const body of [contracts, deliveries]) {
-    assert.match(body, /href="\/export\.xlsx\?date=2026-06-15&amp;company=sparrow"[^>]*>엑셀 내보내기/);
-  }
+  assert.match(deliveries, /href="\/export\.xlsx\?date=2026-06-15&amp;company=sparrow"[^>]*>엑셀 내보내기/);
 });
 
 test('엑셀: 업체 이름의 따옴표 · 괄호 · 개행이 있어도 헤더가 깨지지 않는다 (RFC 5987 인코딩)', async () => {
   const db = openDb(':memory:');
   migrate(db);
-  const app = buildServer({ db, companies: [{ id: 'x', label: "a'b(c)*\r\nd" }], today: () => '2026-06-15', categoryCode: '43233205' });
+  const app = buildServer({ db, companies: [{ id: 'x', label: "a'b(c)*\r\nd" }], today: () => '2026-06-15' });
   const res = await app.inject({ method: 'GET', url: '/export.xlsx?date=2026-06-15&company=x' });
   const header = res.headers['content-disposition'] as string;
   assert.equal(res.statusCode, 200);
@@ -458,13 +352,14 @@ test('입찰공고 화면: 데이터의 HTML은 이스케이프되고, 빈 상�
   for (const url of ['/bids?view=year', '/bids?date=abc', '/bids?keyword=nope', '/bids?demander=' + 'x'.repeat(201)]) assert.equal((await get(url)).statusCode, 400, url);
 });
 
-test('세 화면은 서로 이동하는 링크를 갖고, 입찰공고 화면에는 엑셀 링크가 없다', async () => {
+test('납품요구 · 입찰공고 화면은 서로 이동하는 링크를 갖고(계약 탭은 없다), 입찰공고 화면에는 엑셀 링크가 없다', async () => {
   const { get } = setupB();
-  for (const url of ['/', '/deliveries', '/bids']) {
+  for (const url of ['/deliveries', '/bids']) {
     const body = (await get(url)).body;
     assert.match(body, /href="\/bids\?view=month&amp;date=2026-10-29"[^>]*>입찰공고/);
-    assert.match(body, /href="\/\?view=month&amp;date=2026-10-29"[^>]*>계약/);
+    assert.match(body, /href="\/deliveries\?view=month&amp;date=2026-10-29"[^>]*>납품요구/);
     assert.match(body, /href="\/admin"[^>]*>관리/);
+    assert.doesNotMatch(body, />계약</);
   }
   assert.doesNotMatch((await get('/bids')).body, /export\.xlsx/);
 });
@@ -477,21 +372,21 @@ test('입찰공고 화면: 고른 수요기관이 그 기간에 없어도 선택
 });
 
 // ---- 관리 화면 ----
-test('관리 화면: 계약 · 납품요구 · 입찰공고 · 낙찰정보 수집 상태를 묶음별로 보여 주고, 접근 제한 없이 링크로 들어간다', async () => {
+test('관리 화면: 납품요구 · 입찰공고 · 낙찰정보 수집 상태를 묶음별로 보여 주고, 접근 제한 없이 링크로 들어간다', async () => {
   const { db, get } = setupB();
   const res = await get('/admin');
   assert.equal(res.statusCode, 200);
   assert.match(res.headers['content-type'] as string, /text\/html/);
-  for (const title of ['계약(경쟁사) 수집', '납품요구 수집', '입찰공고 수집', '낙찰정보 수집']) assert.match(res.body, new RegExp(title.replace(/[()]/g, '\\$&')), title);
-  assert.equal((res.body.match(/수집 기록이 없습니다/g) ?? []).length, 4);
+  for (const title of ['납품요구 수집', '입찰공고 수집', '낙찰정보 수집']) assert.match(res.body, new RegExp(title), title);
+  assert.equal((res.body.match(/수집 기록이 없습니다/g) ?? []).length, 3);
   const a = startRun(db, '2026-10-28', '2026-10-28', '2026-10-29T00:00:00Z', 'award_daily');
   finishRun(db, a, { status: 'success', fetched: 45484, matched: 5, calls: 46, error: null, note: '쪽 이동 확인: 2번 받음, 고유 45484행' }, '2026-10-29T00:03:00Z');
   const after = (await get('/admin')).body;
   assert.match(after, /낙찰정보 매일/);
   assert.match(after, /수신 45484행 · 키워드 적중 공고 5건 저장/);
   assert.match(after, /쪽 이동 확인/);
-  assert.equal((after.match(/수집 기록이 없습니다/g) ?? []).length, 3);
-  assert.match(after, /href="\/"[^>]*>계약/);
+  assert.equal((after.match(/수집 기록이 없습니다/g) ?? []).length, 2);
+  assert.doesNotMatch(after, />계약</);
 });
 
 // ---- 낙찰정보 (입찰공고 화면의 두 번째 목록) ----
