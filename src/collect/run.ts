@@ -3,6 +3,7 @@ import { existingKeys, finishRun, lastSuccessRun, startRun, upsertContracts, typ
 import { upsertAwards } from '../db/awards.ts';
 import { upsertBids } from '../db/bids.ts';
 import { deliveryKey, existingDeliveryKeys, upsertDeliveries } from '../db/deliveries.ts';
+import { upsertMarket } from '../db/market.ts';
 import type { Matcher } from '../filters/contracts.ts';
 import { addDays, collectionRange, todayKst, type IsoDate } from '../filters/dates.ts';
 import { collectContracts, collectDay, createFetcher, type FetchPage } from './contracts.ts';
@@ -142,14 +143,17 @@ async function runDeliveries(opts: RunOptions & { range: { from: IsoDate; to: Is
   const runId = startRun(opts.db, opts.range.from, opts.range.to, now(), opts.kind);
   const fetcher = makeFetcher(opts);
   let result: RunResult;
+  let note: string | null = null;
   try {
-    const { rows, stats } = await collectDeliveries({ fetchPage: fetcher.fetchPage, matcher: opts.matcher, ...(opts.log ? { log: opts.log } : {}) }, opts.range);
+    const { rows, market, stats } = await collectDeliveries({ fetchPage: fetcher.fetchPage, matcher: opts.matcher, ...(opts.log ? { log: opts.log } : {}) }, opts.range);
     upsertDeliveries(opts.db, rows, now());
+    upsertMarket(opts.db, market, now());
     result = { status: 'success', fetched: stats.fetched, matched: rows.length, calls: fetcher.calls(), error: null };
+    note = `시장 전체 ${stats.marketRows}행 저장` + (stats.marketSkipped > 0 ? ` (형식이 이상해 건너뜀 ${stats.marketSkipped}행)` : '');
   } catch (err) {
     result = { status: 'failed', fetched: 0, matched: 0, calls: fetcher.calls(), error: message(err) };
   }
-  finishRun(opts.db, runId, result, now());
+  finishRun(opts.db, runId, { ...result, note }, now());
   return result;
 }
 
@@ -180,13 +184,14 @@ export async function runDeliveryVerify(opts: RunOptions & { today: IsoDate; day
   let result: VerifyResult;
   let note: string | null = null;
   try {
-    const { rows, stats } = await collectDeliveries({ fetchPage: fetcher.fetchPage, matcher: opts.matcher, ...(opts.log ? { log: opts.log } : {}) }, range);
+    const { rows, market, stats } = await collectDeliveries({ fetchPage: fetcher.fetchPage, matcher: opts.matcher, ...(opts.log ? { log: opts.log } : {}) }, range);
     const known = existingDeliveryKeys(opts.db, rows);
     const fresh = rows.filter((r) => !known.has(deliveryKey(r)));
     const covered = lastSuccessRun(opts.db, 'dlvr_daily')?.rangeTo ?? null;
     // 다음 매일 수집은 covered + 1 - LOOKBACK_DAYS 일부터 다시 받으므로 그 이후 접수분은 어차피 받는다.
     const missed = covered === null ? null : fresh.filter((r) => r.receivedDate < addDays(covered, 1 - LOOKBACK_DAYS)).length;
     upsertDeliveries(opts.db, rows, now());
+    upsertMarket(opts.db, market, now());
     result = { status: 'success', fetched: stats.fetched, matched: rows.length, calls: fetcher.calls(), error: null, newlyFound: fresh.length, missed };
     note = `교차 검증: 새로 찾은 납품요구 ${fresh.length}행` + (missed === null ? ' (매일 수집 기록이 없어 놓침 여부는 판정 불가)' : ` · 그중 매일 수집이 놓친 것 ${missed}행`);
   } catch (err) {
