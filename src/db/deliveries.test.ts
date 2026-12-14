@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { groupDeliveries, listDeliveries, upsertDeliveries, type DeliveryRow } from './deliveries.ts';
+import { groupDeliveries, isResale, listDeliveries, makerName, upsertDeliveries, type DeliveryRow } from './deliveries.ts';
 import { migrate, openDb } from './index.ts';
 
 const row = (over: Partial<DeliveryRow> = {}): DeliveryRow => ({
@@ -90,6 +90,19 @@ test('groupDeliveries: 접수일자 · 업체 · 수요기관(코드 우선, 없
   const groups = groupDeliveries([a1, other, a2, otherDay, otherDemander, noCode1, noCode2, noCodeOther]);
   assert.deepEqual(groups.map((g) => g.map((r) => r.dlvrReqNo)), [['A', 'C'], ['B'], ['D'], ['E'], ['F', 'G'], ['H']]);
   assert.deepEqual(groupDeliveries([]), []);
+});
+
+test('isResale · makerName: 판매 업체명이 업체 표시 이름과 같으면(법인 표기 · 공백 무시) 직접 판매, 다르면 재판매다', () => {
+  const direct = (name: string, label: string) => isResale(row({ companyName: name }), label);
+  assert.equal(direct('(주)나일소프트', '나일소프트'), false);
+  assert.equal(direct('주식회사 스패로우', '스패로우'), false);
+  assert.equal(direct('코드마인드 주식회사', '코드마인드'), false);
+  assert.equal(direct('(주) 에스에스알', '에스에스알'), false);
+  assert.equal(direct('소프트캠프 주식회사', '레드펜소프트'), true);
+  assert.equal(direct('(주)트리니티소프트', '에스에스알'), true);
+  const resale = row({ companyName: '소프트캠프 주식회사' });
+  assert.equal(makerName(resale, '레드펜소프트'), '레드펜소프트'); // 재판매는 제조사 이름
+  assert.equal(makerName(row({ companyName: '(주)나일소프트' }), '나일소프트'), '(주)나일소프트'); // 직접 판매는 지금까지처럼 등록 상호
 });
 
 test('저장 중 오류가 나면 일부만 저장되지 않는다', () => {

@@ -1,11 +1,13 @@
 import ExcelJS from 'exceljs';
-import { groupDeliveries, type DeliveryRow } from '../db/deliveries.ts';
+import { groupDeliveries, isResale, type DeliveryRow } from '../db/deliveries.ts';
 
 export interface ExportInput {
   // 'YYYY-MM'
   month: string;
   // 업체를 골랐다면 그 표시 이름(파일명에 붙는다).
   companyLabel: string | null;
+  // 업체 id → 표시 이름(제조사 칸 · 재판매 판정에 쓴다).
+  companyLabels: Record<string, string>;
   deliveries: DeliveryRow[];
 }
 
@@ -19,6 +21,7 @@ const COLUMNS: { header: string; width: number }[] = [
   { header: '물품식별명', width: 44 },
   { header: '물품식별번호', width: 16 },
   { header: '금액', width: 18 },
+  { header: '판매업체', width: 26 },
 ];
 
 // 날짜는 날짜 셀로 넣는다(정렬 · 필터가 되도록). UTC 자정으로 만들어 표시 날짜가 어긋나지 않게 한다.
@@ -28,14 +31,16 @@ const toDate = (iso: string): Date => new Date(`${iso}T00:00:00Z`);
 // 공사명 · 물품 · 금액은 행마다 따로 둔다. 병합 칸이 있으면 그 열로 정렬 · 필터를 하기 어렵다.
 const MERGED_COLUMNS = [1, 2, 3];
 
-function addSheet(wb: ExcelJS.Workbook, name: string, groups: DeliveryRow[][]): void {
+function addSheet(wb: ExcelJS.Workbook, name: string, groups: DeliveryRow[][], labels: Record<string, string>): void {
   const ws = wb.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] });
   ws.columns = COLUMNS.map((c) => ({ header: c.header, width: c.width }));
   ws.getRow(1).font = { bold: true };
   let row = 2;
   for (const group of groups) {
     for (const d of group) {
-      ws.addRow([toDate(d.receivedDate), d.companyName, d.demanderName, d.requestName, d.productClassNo, d.productName, d.productId, d.amount]);
+      const label = labels[d.companyId] ?? d.companyName;
+      // 제조사 칸은 항상 업체 표시 이름이다(같은 제조사가 "(주)…"와 표시 이름 두 값으로 갈라져 필터가 어긋나지 않게). 판매업체 칸은 재판매일 때만 채운다.
+      ws.addRow([toDate(d.receivedDate), label, d.demanderName, d.requestName, d.productClassNo, d.productName, d.productId, d.amount, isResale(d, label) ? d.companyName : null]);
     }
     if (group.length > 1) for (const col of MERGED_COLUMNS) ws.mergeCells(row, col, row + group.length - 1, col);
     row += group.length;
@@ -52,7 +57,7 @@ export async function buildWorkbook(input: ExportInput): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'sparrow-ax';
 
-  addSheet(wb, '납품요구', groupDeliveries(input.deliveries));
+  addSheet(wb, '납품요구', groupDeliveries(input.deliveries), input.companyLabels);
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
 
