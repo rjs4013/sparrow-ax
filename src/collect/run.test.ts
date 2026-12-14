@@ -25,12 +25,12 @@ const setup = () => {
 test('성공하면 계약을 저장하고 실행 기록에 건수와 호출 수를 남긴다', async () => {
   const db = setup();
   const client = { get: async (path: string) => (path.endsWith('Detail') ? page([detail]) : page([master])) };
-  const result = await runCollection({ db, client, matcher, range: { from: '2026-10-01', to: '2026-10-28' }, maxCalls: 10, now: () => '2026-10-29T00:00:00Z' });
+  const result = await runCollection({ db, client, matcher, range: { from: '2026-10-22', to: '2026-10-28' }, maxCalls: 10, now: () => '2026-10-29T00:00:00Z' });
   assert.equal(result.status, 'success');
   assert.equal(listContracts(db, { from: '2026-10-01', to: '2026-10-31' }).length, 1);
   assert.deepEqual(
     (({ status, fetched, matched, calls, error, rangeFrom, rangeTo }) => ({ status, fetched, matched, calls, error, rangeFrom, rangeTo }))(lastRun(db)!),
-    { status: 'success', fetched: 1, matched: 1, calls: 2, error: null, rangeFrom: '2026-10-01', rangeTo: '2026-10-28' },
+    { status: 'success', fetched: 1, matched: 1, calls: 2, error: null, rangeFrom: '2026-10-22', rangeTo: '2026-10-28' },
   );
 });
 
@@ -45,7 +45,7 @@ test('수집이 실패하면 아무것도 저장하지 않고 실패와 사유�
     },
   };
   const result = await runCollection({
-    db, client, matcher, range: { from: '2026-10-01', to: '2026-10-28' }, maxCalls: 10, sleep: async () => {}, now: () => '2026-10-29T00:00:00Z',
+    db, client, matcher, range: { from: '2026-10-22', to: '2026-10-28' }, maxCalls: 10, sleep: async () => {}, now: () => '2026-10-29T00:00:00Z',
   });
   assert.equal(result.status, 'failed');
   assert.deepEqual(listContracts(db, { from: '2026-01-01', to: '2026-12-31' }), []);
@@ -157,24 +157,41 @@ test('교차 검증: 최근 N일을 체결일자 방식으로 다시 받아, 증
       return page([regDay('R26TE00000010'), regDay('R26TE00000020', { cntrctCnclsDate: '2026-10-25' })]);
     },
   };
-  const result = await runVerify({ db, client, matcher, today: '2026-10-30', days: 14, maxCalls: 20, sleep: noSleep, now: () => '2026-10-30T00:00:00Z' });
+  const result = await runVerify({ db, client, matcher, today: '2026-10-30', days: 7, maxCalls: 20, sleep: noSleep, now: () => '2026-10-30T00:00:00Z' });
   assert.equal(result.status, 'success');
   assert.equal(result.newlyFound, 1);
   assert.equal(result.missed, null); // 증분 성공 기록이 없어 판정 불가
-  assert.deepEqual([calls[0]?.['inqryBgnDate'], calls[0]?.['inqryEndDate']], ['20261016', '20261029']);
+  assert.deepEqual([calls[0]?.['inqryBgnDate'], calls[0]?.['inqryEndDate']], ['20261023', '20261029']);
   const run = lastRunByKind(db).verify!;
-  assert.deepEqual([run.rangeFrom, run.rangeTo, run.status], ['2026-10-16', '2026-10-29', 'success']);
+  assert.deepEqual([run.rangeFrom, run.rangeTo, run.status], ['2026-10-23', '2026-10-29', 'success']);
   assert.match(run.note ?? '', /새로 찾은 계약 1건/);
   assert.equal(listContracts(db, { from: '2026-10-01', to: '2026-10-31' }).length, 2);
+});
+
+test('교차 검증: 14일은 7일 조각 두 번으로 받고(서비스가 8일부터 오류 07), 두 조각의 결과를 합쳐 저장한다', async () => {
+  const db = setup();
+  const calls: Record<string, string | number>[] = [];
+  const client = {
+    get: async (path: string, params: Record<string, string | number> = {}) => {
+      if (path.endsWith('Detail')) return page([detail]);
+      calls.push(params);
+      return page([calls.length === 1 ? regDay('R26TE00000010') : regDay('R26TE00000020', { cntrctCnclsDate: '2026-10-25' })]);
+    },
+  };
+  const result = await runVerify({ db, client, matcher, today: '2026-10-30', days: 14, maxCalls: 20, sleep: noSleep, now: () => '2026-10-30T00:00:00Z' });
+  assert.equal(result.status, 'success');
+  assert.deepEqual(calls.map((c) => [c['inqryBgnDate'], c['inqryEndDate']]), [['20261016', '20261022'], ['20261023', '20261029']]);
+  assert.equal(result.newlyFound, 2);
+  assert.deepEqual([lastRunByKind(db).verify?.rangeFrom, lastRunByKind(db).verify?.rangeTo], ['2026-10-16', '2026-10-29']);
 });
 
 test('교차 검증: 새로 찾은 계약이 없으면 그렇게 기록한다 / 실패하면 아무것도 저장하지 않는다', async () => {
   const db = setup();
   const client = { get: async (path: string) => (path.endsWith('Detail') ? page([detail]) : page([])) };
-  await runVerify({ db, client, matcher, today: '2026-10-30', days: 14, maxCalls: 20, sleep: noSleep });
+  await runVerify({ db, client, matcher, today: '2026-10-30', days: 7, maxCalls: 20, sleep: noSleep });
   assert.match(lastRunByKind(db).verify?.note ?? '', /새로 찾은 계약 0건/);
   const bad = { get: async () => { throw new Error('연결 끊김'); } };
-  const failed = await runVerify({ db, client: bad, matcher, today: '2026-10-30', days: 14, maxCalls: 20, sleep: noSleep });
+  const failed = await runVerify({ db, client: bad, matcher, today: '2026-10-30', days: 7, maxCalls: 20, sleep: noSleep });
   assert.equal(failed.status, 'failed');
   assert.equal(lastRunByKind(db).verify?.status, 'failed');
 });
@@ -204,7 +221,7 @@ test('교차 검증: 등록일이 증분이 이미 처리한 구간 안인 것�
             regDay('R26TE00000041', { cntrctCnclsDate: '2026-10-27', rgstDt: '2026-10-28 09:00:00' }), // 아직 증분 차례 전: 놓친 것 아님
           ]),
   };
-  const result = await runVerify({ db, client, matcher, today: '2026-10-30', days: 14, maxCalls: 20, sleep: noSleep });
+  const result = await runVerify({ db, client, matcher, today: '2026-10-30', days: 7, maxCalls: 20, sleep: noSleep });
   assert.equal(result.newlyFound, 2);
   assert.equal(result.missed, 1);
   assert.match(lastRunByKind(db).verify?.note ?? '', /새로 찾은 계약 2건 · 그중 증분이 놓친 것 1건/);

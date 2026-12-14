@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { addDays, collectionRange, eachDay, todayKst, monthRanges, periodRange, shiftPeriod } from './dates.ts';
+import { addDays, collectionRange, dayChunks, eachDay, todayKst, monthRanges, periodRange, shiftPeriod } from './dates.ts';
 
 test('마지막 성공일 다음 날부터 어제까지: 월요일 실행은 주말을 포함한다', () => {
   // 2026-10-23(금) 성공, 2026-10-26(월) 실행
@@ -57,6 +57,26 @@ test('마지막 성공일이 오늘보다 미래면 "수집할 날 없음"이 �
   assert.throws(() => collectionRange('2026-10-29', '2026-10-28'), /미래/);
   assert.throws(() => collectionRange('2027-01-01', '2026-10-28'), /미래/);
   assert.equal(collectionRange('2026-10-28', '2026-10-28'), null); // 오늘과 같으면 조용히 없음
+});
+
+test('dayChunks는 기간을 최대 N일 조각으로 나눈다 (계약 체결일자 검색의 7일 상한 대응)', () => {
+  assert.deepEqual(dayChunks('2026-12-01', '2026-12-07', 7), [{ from: '2026-12-01', to: '2026-12-07' }]);
+  assert.deepEqual(dayChunks('2026-11-30', '2026-12-13', 7), [
+    { from: '2026-11-30', to: '2026-12-06' },
+    { from: '2026-12-07', to: '2026-12-13' },
+  ]);
+  assert.deepEqual(dayChunks('2026-01-15', '2026-01-23', 7), [
+    { from: '2026-01-15', to: '2026-01-21' },
+    { from: '2026-01-22', to: '2026-01-23' },
+  ]);
+  assert.deepEqual(dayChunks('2026-01-15', '2026-01-22', 7), [ // 정확히 8일: 서비스가 오류 07을 내는 경계
+    { from: '2026-01-15', to: '2026-01-21' },
+    { from: '2026-01-22', to: '2026-01-22' },
+  ]);
+  assert.deepEqual(dayChunks('2026-12-28', '2027-01-03', 7), [{ from: '2026-12-28', to: '2027-01-03' }]);
+  assert.deepEqual(dayChunks('2026-05-05', '2026-05-05', 7), [{ from: '2026-05-05', to: '2026-05-05' }]);
+  assert.deepEqual(dayChunks('2026-02-02', '2026-02-01', 7), []);
+  assert.throws(() => dayChunks('2026-01-01', '2026-01-10', 0), /일수/);
 });
 
 test('monthRanges는 기간을 달력 월 조각으로 나눈다 (API 기간 상한 대응)', () => {

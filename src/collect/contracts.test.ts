@@ -44,18 +44,19 @@ function fakeClient(responses: Record<string, unknown[]>) {
 const SRCH = 'getCntrctInfoListThngPPSSrch';
 const DETAIL = 'getCntrctInfoListThngDetail';
 const noSleep = async () => {};
-const run = async (client: ReturnType<typeof fakeClient>, from = '2026-10-01', to = '2026-10-28', maxCalls = 50) => {
+const run = async (client: ReturnType<typeof fakeClient>, from = '2026-10-22', to = '2026-10-28', maxCalls = 50) => {
   const fetcher = createFetcher(client, { maxCalls, sleep: noSleep });
   const result = await collectContracts({ fetchPage: fetcher.fetchPage, matcher }, { from, to });
   return { ...result, calls: fetcher.calls() };
 };
 
-test('기간을 달력 월로 나눠 체결일자 검색을 호출하고 품명 필터를 건다', async () => {
-  const client = fakeClient({ [SRCH]: [page([]), page([])] });
-  await run(client, '2026-01-15', '2026-02-10');
+test('기간을 7일 조각으로 나눠 체결일자 검색을 호출하고 품명 필터를 건다 (서비스가 8일부터 오류 07을 낸다)', async () => {
+  const client = fakeClient({ [SRCH]: [page([]), page([]), page([])] });
+  await run(client, '2026-11-30', '2026-12-16');
   assert.deepEqual(client.calls.map((c) => c.params), [
-    { inqryDiv: 1, inqryBgnDate: '20260115', inqryEndDate: '20260131', prdctClsfcNoNm: PRODUCT_NAME, numOfRows: 999, pageNo: 1 },
-    { inqryDiv: 1, inqryBgnDate: '20260201', inqryEndDate: '20260210', prdctClsfcNoNm: PRODUCT_NAME, numOfRows: 999, pageNo: 1 },
+    { inqryDiv: 1, inqryBgnDate: '20261130', inqryEndDate: '20261206', prdctClsfcNoNm: PRODUCT_NAME, numOfRows: 999, pageNo: 1 },
+    { inqryDiv: 1, inqryBgnDate: '20261207', inqryEndDate: '20261213', prdctClsfcNoNm: PRODUCT_NAME, numOfRows: 999, pageNo: 1 },
+    { inqryDiv: 1, inqryBgnDate: '20261214', inqryEndDate: '20261216', prdctClsfcNoNm: PRODUCT_NAME, numOfRows: 999, pageNo: 1 },
   ]);
 });
 
