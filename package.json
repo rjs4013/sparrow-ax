@@ -20,5 +20,8 @@
   "devDependencies": {
     "@types/node": "^24.19.2",
     "typescript": "^7.0.2"
+  },
+  "overrides": {
+    "unzipper": "0.12.5"
   }
 }
