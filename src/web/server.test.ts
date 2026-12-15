@@ -831,16 +831,13 @@ test('대시보드: 신규 입찰공고 · 낙찰 건수를 고른 날짜 기준
   assert.match(month, /<div class="kpi-cell on"><div class="kpi-n">4<\/div><div class="muted">월<\/div>/);
 });
 
-test('대시보드: 수요기관별 현황(선택 기간의 입찰공고 · 낙찰 건수, 많은 순)', async () => {
+test('대시보드: "수요기관별 현황" 카드는 없다 (사람 결정, 2026-12-15) — 건수 카드와 키워드별 카드는 그대로', async () => {
   const { get } = setupDash();
   const body = (await get('/bids?view=month&date=2026-10-29')).body;
-  const part = body.slice(body.indexOf('수요기관별 현황'), body.indexOf('공고 키워드별 발생 건수'));
-  const t = text(part);
-  // 10월: 가 기관(입찰 2 · 낙찰 1) 3건, 나 기관(입찰 2: C, D · 낙찰 1) 3건 — 같으면 이름순
-  assert.match(t, /가 기관 2 1/);
-  assert.match(t, /나 기관 2 1/);
-  assert.ok(part.indexOf('가 기관') < part.indexOf('나 기관'));
-  assert.doesNotMatch(t, /다 기관/);
+  assert.doesNotMatch(body, /수요기관별 현황/);
+  assert.match(body, /<h2>신규 입찰공고 건수<\/h2>/);
+  assert.match(body, /<h2>공고 키워드별 발생 건수/);
+  assert.match(body, /<h2>공고 키워드별 사업 추세/);
 });
 
 test('대시보드: 키워드별 발생 건수와 추세 표 (필터 키워드만)', async () => {
@@ -865,7 +862,10 @@ test('대시보드: 수요기관 · 키워드 조건이 대시보드 전체에 �
   const { get } = setupDash();
   const org = (await get('/bids?view=month&date=2026-10-29&demander=' + encodeURIComponent('가 기관'))).body;
   assert.match(org, /<h2>신규 입찰공고 건수<\/h2><div class="kpi"><div class="kpi-cell"><div class="kpi-n">2<\/div>/);
-  assert.doesNotMatch(text(org.slice(org.indexOf('수요기관별 현황'), org.indexOf('공고 키워드별 발생 건수'))), /나 기관 /);
+  // 수요기관 조건은 키워드별 건수에도 적용된다: 가 기관(A: 솔루션, B: 솔루션 · 소스코드)만 남아 보안약점(D, 나 기관)은 사라진다.
+  const orgCounts = text(org.slice(org.indexOf('공고 키워드별 발생 건수'), org.indexOf('공고 키워드별 사업 추세')));
+  assert.match(orgCounts, /솔루션 2 /);
+  assert.doesNotMatch(orgCounts, /보안약점/);
   const kw = (await get('/bids?view=month&date=2026-10-29&keyword=' + encodeURIComponent('보안약점'))).body;
   assert.match(kw, /<h2>신규 입찰공고 건수<\/h2><div class="kpi">[^]*?<div class="kpi-n">1<\/div><div class="muted">월/);
   const trend = text(kw.slice(kw.indexOf('공고 키워드별 사업 추세')));
@@ -881,7 +881,7 @@ test('대시보드: 일 보기는 14일, 주 보기는 8주 추세, 데이터가
   assert.equal((week.slice(week.indexOf('공고 키워드별 사업 추세')).match(/<th class="num">\d\d-\d\d~(?:<div class="muted">진행 중<\/div>)?<\/th>/g) ?? []).length, 8);
   const empty = setupB();
   const body = (await empty.get('/bids')).body;
-  assert.match(body, /선택 기간에 해당하는 입찰공고 · 낙찰정보가 없습니다/);
+  assert.match(body, /선택 기간에 키워드에 걸린 공고가 없습니다/);
   assert.match(body, /추세를 그릴 수 없습니다/);
 });
 
