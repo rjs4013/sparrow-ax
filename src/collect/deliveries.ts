@@ -14,6 +14,8 @@ export interface DeliveryStats {
   fetched: number;
   companyMatched: number;
   categoryMismatch: number;
+  // 식별번호가 업체의 확인 대상 목록에 없어 저장하지 않은 행 수.
+  unlisted: number;
   // 시장 전체(업체 구분 없이 분류번호가 맞는 행)로 모은 행 수와, 접수일자 · 변경 차수 형식이 이상해 건너뛴 행 수.
   marketRows: number;
   marketSkipped: number;
@@ -27,13 +29,14 @@ const format = (message: string): never => {
 
 // 접수일자 구간(달력 월 단위) + 품명 필터로 납품요구 물품 행을 받아 우리 업체 · 분류번호 것만 저장 행으로 바꾼다.
 // 업체는 규격명의 제조사(표시 이름 정확 일치)를 먼저 보고, 없으면 판매 업체 상호 정확 일치로 판정한다(재판매 건도 제조사 실적이다, 판매 업체명은 그대로 저장).
-// 분류번호는 8자리 정확 일치, 식별번호는 표시만 한다(목록 밖이어도 저장).
+// 분류번호는 8자리 정확 일치다. 식별번호가 있는데 그 업체의 확인 대상 목록에 없는 행(목록 밖)은 저장하지 않고 세기만 한다(사람 결정, 2026-12-15).
+// 식별번호가 비어 있는 행은 목록 안팎을 판정할 수 없어 저장한다(화면에 "제품 정보 없음"으로 보인다).
 export async function collectDeliveries(
   deps: { fetchPage: FetchPage; matcher: Matcher; log?: (message: string) => void },
   range: { from: IsoDate; to: IsoDate },
 ): Promise<{ rows: DeliveryRow[]; market: MarketRow[]; stats: DeliveryStats }> {
   const { matcher } = deps;
-  const stats: DeliveryStats = { fetched: 0, companyMatched: 0, categoryMismatch: 0, marketRows: 0, marketSkipped: 0 };
+  const stats: DeliveryStats = { fetched: 0, companyMatched: 0, categoryMismatch: 0, unlisted: 0, marketRows: 0, marketSkipped: 0 };
   const rows: DeliveryRow[] = [];
   const market: MarketRow[] = [];
   const seen = new Set<string>();
@@ -85,6 +88,10 @@ export async function collectDeliveries(
 
       const productId = field(it, 'prdctIdntNo');
       const check = productId === '' ? { verified: false, idConflict: false } : matcher.checkProduct(companyId, productId);
+      if (productId !== '' && !check.verified) {
+        stats.unlisted++;
+        continue;
+      }
       rows.push({
         dlvrReqNo,
         requestName: field(it, 'dlvrReqNm'),

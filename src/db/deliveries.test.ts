@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { groupDeliveries, isResale, listDeliveries, makerName, upsertDeliveries, type DeliveryRow } from './deliveries.ts';
-import { migrate, openDb } from './index.ts';
+import { migrate, migrations, openDb } from './index.ts';
 
 const row = (over: Partial<DeliveryRow> = {}): DeliveryRow => ({
   dlvrReqNo: 'R26TB01997234', requestName: '정보보안 솔루션 구매', chgOrd: 0, prdctSno: '1', companyId: 'nilesoft', companyName: '(주)나일소프트', bizNo: '1234567890',
@@ -19,9 +19,23 @@ const q = { from: '2026-06-01', to: '2026-06-30' };
 
 test('0003 마이그레이션이 delivery_requests 테이블을 만든다', () => {
   const db = openDb(':memory:');
-  assert.equal(migrate(db).length, 7);
+  assert.equal(migrate(db).length, 8);
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((r) => r['name']);
   assert.ok(tables.includes('delivery_requests'));
+});
+
+test('0008 마이그레이션은 식별번호가 있는데 확인 대상 목록 밖인 행만 지운다 (확인 대상 · 식별번호 없는 행은 남긴다)', () => {
+  const db = openDb(':memory:');
+  migrate(db, migrations.slice(0, 7)); // 0008 이전 상태
+  upsertDeliveries(db, [
+    row({ prdctSno: '1', productId: '10000001', verified: true }),
+    row({ prdctSno: '2', productId: '10000002', verified: false }), // 목록 밖: 지운다
+    row({ prdctSno: '3', productId: '', productName: '', verified: false }), // 제품 정보 없음: 남긴다
+    row({ dlvrReqNo: 'OTHER', prdctSno: '1', productId: '10000003', verified: false }), // 목록 밖: 지운다
+  ], '2026-10-29T00:00:00Z');
+  assert.equal(listDeliveries(db, q).length, 4);
+  assert.deepEqual(migrate(db), ['0008_drop_unlisted_deliveries']);
+  assert.deepEqual(listDeliveries(db, q).map((r) => `${r.dlvrReqNo}/${r.prdctSno}`).sort(), ['R26TB01997234/1', 'R26TB01997234/3']);
 });
 
 test('저장하고 그대로 읽는다 (빈 값 · 불리언 포함)', () => {

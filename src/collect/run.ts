@@ -149,7 +149,7 @@ async function runDeliveries(opts: RunOptions & { range: { from: IsoDate; to: Is
     upsertDeliveries(opts.db, rows, now());
     upsertMarket(opts.db, market, now());
     result = { status: 'success', fetched: stats.fetched, matched: rows.length, calls: fetcher.calls(), error: null };
-    note = `시장 전체 ${stats.marketRows}행 저장` + (stats.marketSkipped > 0 ? ` (형식이 이상해 건너뜀 ${stats.marketSkipped}행)` : '');
+    note = `시장 전체 ${stats.marketRows}행 저장` + (stats.marketSkipped > 0 ? ` (형식이 이상해 건너뜀 ${stats.marketSkipped}행)` : '') + (stats.unlisted > 0 ? `, 목록 밖 ${stats.unlisted}행 제외` : '');
   } catch (err) {
     result = { status: 'failed', fetched: 0, matched: 0, calls: fetcher.calls(), error: message(err) };
   }
