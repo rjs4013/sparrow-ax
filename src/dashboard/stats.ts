@@ -25,31 +25,6 @@ export function periodTrio(items: { date: string }[], date: IsoDate): { day: num
   };
 }
 
-const NO_DEMANDER = '(수요처 없음)';
-
-// 수요기관별 입찰공고 · 낙찰 건수. 합계 많은 순(같으면 이름순)으로 상위 limit곳과 나머지 합계.
-export function byDemander(
-  bids: { demander: string }[],
-  awards: { demander: string }[],
-  limit: number,
-): { rows: { name: string; bids: number; awards: number }[]; others: { orgs: number; bids: number; awards: number } } {
-  const map = new Map<string, { name: string; bids: number; awards: number }>();
-  const entry = (name: string) => {
-    const key = name === '' ? NO_DEMANDER : name;
-    let e = map.get(key);
-    if (!e) map.set(key, (e = { name: key, bids: 0, awards: 0 }));
-    return e;
-  };
-  for (const b of bids) entry(b.demander).bids++;
-  for (const a of awards) entry(a.demander).awards++;
-  const sorted = [...map.values()].sort((x, y) => y.bids + y.awards - (x.bids + x.awards) || (x.name < y.name ? -1 : x.name > y.name ? 1 : 0));
-  const rest = sorted.slice(limit);
-  return {
-    rows: sorted.slice(0, limit),
-    others: { orgs: rest.length, bids: rest.reduce((s, r) => s + r.bids, 0), awards: rest.reduce((s, r) => s + r.awards, 0) },
-  };
-}
-
 // 키워드별 건수(설정 키워드 순서). 한 공고에 키워드가 여럿이면 각각 한 번씩 센다. 설정에 없는 키워드는 무시한다(추세는 필터 키워드만, 사람 결정).
 export function keywordCounts(items: { keywords: string[] }[], keywords: string[]): { keyword: string; count: number }[] {
   return keywords.map((keyword) => ({ keyword, count: items.filter((i) => i.keywords.includes(keyword)).length }));

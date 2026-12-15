@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { byDemander, countIn, keywordCounts, keywordTrend, periodTrio, trendBuckets } from './stats.ts';
+import { countIn, keywordCounts, keywordTrend, periodTrio, trendBuckets } from './stats.ts';
 
 test('trendBuckets: 일 · 주(월~일) · 월 단위로 오래된 기간부터 n개를 만든다', () => {
   assert.deepEqual(trendBuckets('day', '2026-10-29', 3), [
@@ -32,21 +32,6 @@ test('countIn: 기간(양끝 포함) 안의 항목 수', () => {
 test('periodTrio: 고른 날짜 기준 일 · 주 · 월 건수', () => {
   const items = ['2026-10-29', '2026-10-29', '2026-10-27', '2026-10-05', '2026-09-30'].map((date) => ({ date }));
   assert.deepEqual(periodTrio(items, '2026-10-29'), { day: 2, week: 3, month: 4 });
-});
-
-test('byDemander: 입찰공고 · 낙찰 건수를 수요기관별로 합쳐 많은 순으로, 상위 limit곳 + 나머지', () => {
-  const bids = [{ demander: 'A' }, { demander: 'A' }, { demander: 'B' }, { demander: 'C' }, { demander: 'D' }];
-  const awards = [{ demander: 'B' }, { demander: 'B' }, { demander: 'E' }];
-  const r = byDemander(bids, awards, 2);
-  assert.deepEqual(r.rows, [{ name: 'B', bids: 1, awards: 2 }, { name: 'A', bids: 2, awards: 0 }]);
-  // 나머지: C(1,0) D(1,0) E(0,1)
-  assert.deepEqual(r.others, { orgs: 3, bids: 2, awards: 1 });
-  assert.deepEqual(byDemander([], [], 5), { rows: [], others: { orgs: 0, bids: 0, awards: 0 } });
-});
-
-test('byDemander: 건수가 같으면 이름순, 이름이 빈 수요처는 "(수요처 없음)"으로 묶는다', () => {
-  const r = byDemander([{ demander: '나' }, { demander: '가' }, { demander: '' }], [], 10);
-  assert.deepEqual(r.rows.map((x) => x.name), ['(수요처 없음)', '가', '나']);
 });
 
 test('keywordCounts: 설정 키워드 순서로 세고, 설정에 없는 키워드는 무시한다', () => {

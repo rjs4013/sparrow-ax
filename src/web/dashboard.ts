@@ -1,4 +1,4 @@
-import { byDemander, keywordCounts, keywordTrend, periodTrio, trendBuckets, type Range } from '../dashboard/stats.ts';
+import { keywordCounts, keywordTrend, periodTrio, trendBuckets, type Range } from '../dashboard/stats.ts';
 import { addDays, periodRange, type PeriodView } from '../filters/dates.ts';
 import { esc } from './html.ts';
 
@@ -12,7 +12,6 @@ export interface DashItem {
 // 기간 수: 일 보기 14일 · 주 보기 8주 · 월 보기 6개월.
 export const TREND_COUNT: Record<PeriodView, number> = { day: 14, week: 8, month: 6 };
 const VIEW_LABEL: Record<PeriodView, string> = { day: '일', week: '주', month: '월' };
-const TOP_DEMANDERS = 10;
 
 // 건수 막대 · 히트맵의 색 농도는 CSS 변수와 인라인 스타일(CSP style-src 'unsafe-inline')로 그린다. 자바스크립트는 쓰지 않는다.
 const pct = (value: number, max: number): number => (max <= 0 ? 0 : Math.round((value / max) * 100));
@@ -20,17 +19,6 @@ const pct = (value: number, max: number): number => (max <= 0 ? 0 : Math.round((
 function tile(title: string, trio: { day: number; week: number; month: number }, active: PeriodView, note = ''): string {
   const cell = (v: PeriodView) => `<div class="kpi-cell${v === active ? ' on' : ''}"><div class="kpi-n">${trio[v]}</div><div class="muted">${VIEW_LABEL[v]}</div></div>`;
   return `<div class="card"><h2>${esc(title)}</h2><div class="kpi">${cell('day')}${cell('week')}${cell('month')}</div>${note}</div>`;
-}
-
-function demanderTable(bids: DashItem[], awards: DashItem[]): string {
-  const { rows, others } = byDemander(bids, awards, TOP_DEMANDERS);
-  if (rows.length === 0) return '<div class="muted">선택 기간에 해당하는 입찰공고 · 낙찰정보가 없습니다.</div>';
-  const max = Math.max(...rows.map((r) => r.bids + r.awards));
-  const body = rows
-    .map((r) => `<tr><td>${esc(r.name)}<div class="bar" style="width:${pct(r.bids + r.awards, max)}%"></div></td><td class="num">${r.bids}</td><td class="num">${r.awards}</td></tr>`)
-    .join('');
-  const rest = others.orgs === 0 ? '' : `<tr><td class="muted">나머지 ${others.orgs}곳</td><td class="num">${others.bids}</td><td class="num">${others.awards}</td></tr>`;
-  return `<table class="compact"><thead><tr><th>수요기관</th><th class="num">입찰공고</th><th class="num">낙찰</th></tr></thead><tbody>${body}${rest}</tbody></table>`;
 }
 
 function keywordTable(bids: DashItem[], awards: DashItem[], keywords: string[]): string {
@@ -77,7 +65,7 @@ function trendTable(bids: DashItem[], keywords: string[], view: PeriodView, date
 <p class="muted">직전 대비는 완결된 마지막 두 기간을 비교합니다(진행 중인 기간은 제외, 수집 전 기간과는 비교하지 않음).</p>`;
 }
 
-// 입찰 · 낙찰 대시보드 영역(요구사항 5.5 · 6.1). 건수 · 수요기관별 · 키워드별은 고른 기간(range) 기준이고, 일/주/월 건수와 추세는 고른 날짜 기준이다.
+// 입찰 · 낙찰 대시보드 영역(요구사항 5.5 · 6.1). 건수 · 키워드별은 고른 기간(range) 기준이고, 일/주/월 건수와 추세는 고른 날짜 기준이다.
 // bids / awards는 수요기관 · 키워드 조건을 이미 적용한 것이며 추세 기간 전체를 덮는 범위여야 한다.
 export function dashboardHtml(input: {
   view: PeriodView; date: string; range: Range; bids: DashItem[]; awards: DashItem[]; keywords: string[];
@@ -99,7 +87,6 @@ export function dashboardHtml(input: {
       : '';
   return `<div class="grid">${tile('신규 입찰공고 건수', periodTrio(bids, date), view)}${tile('신규 낙찰 건수', periodTrio(awards, date), view, awardNote)}</div>
 <div class="grid">
-<div class="card"><h2>수요기관별 현황 <span class="muted">(${esc(range.from)} ~ ${esc(range.to)})</span></h2>${demanderTable(bidsNow, awardsNow)}</div>
 <div class="card"><h2>공고 키워드별 발생 건수 <span class="muted">(${esc(range.from)} ~ ${esc(range.to)})</span></h2>${keywordTable(bidsNow, awardsNow, keywords)}</div>
 </div>
 <div class="card"><h2>공고 키워드별 사업 추세 <span class="muted">(입찰공고, 최근 ${TREND_COUNT[view]}${VIEW_LABEL[view] === '월' ? '개월' : VIEW_LABEL[view] === '주' ? '주' : '일'})</span></h2>${trendTable(bids, keywords, view, date, dataFrom, today)}</div>
