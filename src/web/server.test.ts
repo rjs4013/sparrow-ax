@@ -1175,16 +1175,21 @@ test('기간 표시: 월 보기는 큰 제목 "2026년 12월"과 1~12월 선택 
   assert.match(withCond, /<a href="\/deliveries\?view=month&amp;date=2026-11-01&amp;company=sparrow&amp;group=dast">11월<\/a>/);
 });
 
-test('기간 표시: 일 · 주 보기도 그 날이 속한 달이 크게 나오고 달 칸이 강조되며, 연 보기는 해만 나온다', async () => {
+test('기간 표시: 일 · 주 보기는 큰 제목만(선택 칸 없음), 년 보기는 "‹ 2025  2026  2027 ›" 연 선택 칸', async () => {
   const { get } = setupG([]);
   const day = (await get('/deliveries?view=day&date=2026-12-15')).body;
   assert.match(day, /<div class="period-title">2026년 12월<span class="period-sub">15일 \(화\)<\/span><\/div>/);
-  assert.match(day, /<b class="on" aria-current="date">12월<\/b>/);
+  assert.doesNotMatch(day, /class="months row"/); // 월 선택 칸은 월 · 년 보기에만 있다
   const week = (await get('/deliveries?view=week&date=2026-12-14')).body;
   assert.match(week, /<div class="period-title">2026년 12월<span class="period-sub">14일 ~ 20일 주<\/span><\/div>/);
+  assert.doesNotMatch(week, /class="months row"/);
   const year = (await get('/market?view=year&date=2026-12-14')).body;
   assert.match(year, /<div class="period-title">2026년<\/div>/);
-  assert.doesNotMatch(year, /aria-current="date"/); // 연 보기에는 강조할 달이 없다
+  const yearNav = (year.match(/<nav class="months row"[\s\S]*?<\/nav>/) as RegExpMatchArray)[0];
+  assert.match(yearNav, /aria-label="연 선택"/);
+  assert.match(yearNav, /‹ 2025<\/a><b class="on" aria-current="date">2026<\/b><a [^>]*>2027 ›<\/a>/); // 연 보기에는 달 칸이 없고 해만 고른다
+  assert.doesNotMatch(yearNav, /\d+월/);
+  assert.match(yearNav, /href="\/market\?view=year&amp;date=2025-01-01"/);
   // 달이 걸치는 주
   const span = (await get('/deliveries?view=week&date=2026-12-28')).body;
   assert.match(span, /<span class="period-sub">28일 ~ 1월 3일 주<\/span>/);

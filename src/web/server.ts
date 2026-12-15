@@ -221,8 +221,12 @@ function shell(s: Shell): string {
     const y = String(Number(head.year) + delta).padStart(4, '0');
     return esc(view === 'year' ? href(page, 'year', `${y}-01-01`, company, extra) : href(page, 'month', `${y}-${head.month ?? '01'}-01`, company, extra));
   };
-  const period = `<div class="card period">${head.title}<span class="muted">${esc(s.range.from)} ~ ${esc(s.range.to)}</span>
-<nav class="months row" aria-label="월 선택"><a class="year" aria-label="${Number(head.year) - 1}년으로" href="${yearLink(-1)}">‹ ${Number(head.year) - 1}</a>${monthChips}<a class="year" aria-label="${Number(head.year) + 1}년으로" href="${yearLink(1)}">${Number(head.year) + 1} ›</a></nav></div>`;
+  const prevYear = `<a class="year" aria-label="${Number(head.year) - 1}년으로" href="${yearLink(-1)}">‹ ${Number(head.year) - 1}</a>`;
+  const nextYear = `<a class="year" aria-label="${Number(head.year) + 1}년으로" href="${yearLink(1)}">${Number(head.year) + 1} ›</a>`;
+  // 선택 칸은 월 · 년 보기에만 있다: 월 보기는 1~12월, 년 보기는 "‹ 2025  2026  2027 ›". 일 · 주 보기는 제목만.
+  const picker = view === 'month' ? `<nav class="months row" aria-label="월 선택">${prevYear}${monthChips}${nextYear}</nav>`
+    : view === 'year' ? `<nav class="months row" aria-label="연 선택">${prevYear}<b class="on" aria-current="date">${head.year}</b>${nextYear}</nav>` : '';
+  const period = `<div class="card period">${head.title}<span class="muted">${esc(s.range.from)} ~ ${esc(s.range.to)}</span>${picker}</div>`;
   const tabs = (s.views ?? VIEWS).map((v) => `<a class="${v.view === view ? 'on' : ''}" href="${esc(href(page, v.view, date, company, extra))}">${v.label}</a>`).join('');
   const exportHref = `/export.xlsx?date=${date}${company === '' ? '' : `&company=${encodeURIComponent(company)}`}`;
   const options = [{ id: '', label: '전체 업체' }, ...s.companies]
