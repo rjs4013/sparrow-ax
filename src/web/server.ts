@@ -69,7 +69,7 @@ td.num,th.num{text-align:right;white-space:nowrap}td a{white-space:nowrap}.chip{
 .stat.ours{border-color:var(--ours);box-shadow:inset 3px 0 0 var(--ours)}.stat.ours .stat-value{color:var(--ours)}
 tr.ours td{background:var(--ours-soft);font-weight:600}tr.ours:hover td{background:var(--ours-soft)}
 td.share{min-width:150px}td.share span{display:block;font-size:12px}
-tbody.grp tr:last-child td{border-bottom:2px solid var(--line)}table.compact{min-width:0}.bar{height:6px;border-radius:999px;background:linear-gradient(90deg,var(--accent),var(--ours));opacity:.85;margin-top:4px}td.heat{min-width:48px}.up{color:var(--ok);font-weight:600}.down{color:var(--bad);font-weight:600}
+tbody.grp tr:last-child td{border-bottom:2px solid var(--line)}tbody.grp tr.sub td{background:var(--soft);font-weight:700}tbody.grp tr.sub td:first-child{color:var(--muted);font-weight:600}table.compact{min-width:0}.bar{height:6px;border-radius:999px;background:linear-gradient(90deg,var(--accent),var(--ours));opacity:.85;margin-top:4px}td.heat{min-width:48px}.up{color:var(--ok);font-weight:600}.down{color:var(--bad);font-weight:600}
 @media (max-width:640px){main{padding:14px 12px 40px}h1{font-size:18px}.stat-value{font-size:24px}.pages a{padding:8px 12px}.grid{grid-template-columns:1fr}}
 `;
 
@@ -195,14 +195,16 @@ ${s.after ?? ''}
 }
 
 // 같은 접수일자 · 업체 · 수요기관의 물품(User · Server처럼 나뉜 품목)은 한 묶음으로 보인다(묶는 기준은 groupDeliveries).
-// 접수일자 · 업체(제조사) · 수요기관 칸은 묶음에 한 번만 나오고(rowspan), 물품 · 수량 · 단가 · 금액은 물품마다 따로 나온다. 재판매면 판매 업체와 변경 · 취소 표시는 제품 칸에 붙는다(계약방식 · 납품요구번호 열은 사람 결정으로 뺐다).
+// 접수일자 · 업체(제조사) · 수요기관 칸은 묶음에 한 번만 나오고(rowspan), 물품 · 수량 · 단가 · 금액은 물품마다 따로 나오고, 묶음(건) 아래에 합계 행이 하나 붙는다(총 금액만, 단가 합계는 없다; 사람 결정 2026-12-15). 재판매면 판매 업체와 변경 · 취소 표시는 제품 칸에 붙는다(계약방식 · 납품요구번호 열은 사람 결정으로 뺐다).
 function deliveriesBody(rows: DeliveryRow[], labels: Map<string, string>): string {
   if (rows.length === 0) return '<div class="empty muted">해당 기간에 수집된 납품요구가 없습니다.</div>';
   const body = groupDeliveries(rows)
     .map((group) => {
       const first = group[0] as DeliveryRow;
       const label = (r: DeliveryRow): string => labels.get(r.companyId) ?? r.companyName;
-      const span = group.length > 1 ? ` rowspan="${group.length}"` : '';
+      // 왼쪽 세 칸은 물품 행들과 합계 행까지 걸친다.
+      const span = ` rowspan="${group.length + 1}"`;
+      const total = group.some((r) => r.amount !== null) ? won(group.reduce((sum, r) => sum + (r.amount ?? 0), 0)) : '-';
       return `<tbody class="grp">${group
         .map((r, i) => {
           // 변경 차수에서 수량이 0이 되면 취소다(실측: 변경 1차에서 수량 0 · 금액 0 · 증감 음수).
@@ -214,10 +216,10 @@ function deliveriesBody(rows: DeliveryRow[], labels: Map<string, string>): strin
             : '';
           return `<tr>${head}<td>${product}</td><td class="num">${r.qty === null ? '-' : won(r.qty)}</td><td class="num">${won(r.unitPrice)}</td><td class="num">${won(r.amount)}</td></tr>`;
         })
-        .join('')}</tbody>`;
+        .join('')}<tr class="sub"><td colspan="3" class="num">합계</td><td class="num">${total}</td></tr></tbody>`;
     })
     .join('');
-  return `<div class="tablewrap"><table><thead><tr><th>접수일자</th><th>업체</th><th>수요기관</th><th>제품</th><th class="num">수량</th><th class="num">단가(원)</th><th class="num">금액(원)</th></tr></thead>${body}</table></div>`;
+  return `<div class="tablewrap"><table><thead><tr><th>접수일자</th><th>업체</th><th>수요기관</th><th>제품</th><th class="num">수량</th><th class="num">단가</th><th class="num">금액(VAT포함)</th></tr></thead>${body}</table></div>`;
 }
 
 // 외부 링크는 http(s)만 링크로 만든다(javascript: 같은 값 방어).
@@ -428,7 +430,7 @@ export function buildServer(opts: ServerOptions = {}) {
       const demanders = new Set(rows.map((r) => r.demanderCode || r.demanderName)).size;
       const html = shell({
         ...base, title: '납품요구', summary: `${rows.length}행 · 납품요구 ${requests}건 · 수요기관 ${demanders}곳 · 합계 ${won(total)}원`, body: deliveriesBody(rows, new Map(companies.map((c) => [c.id, c.label]))),
-        note: '납품요구 접수일자 기준이며 한 행이 물품 하나입니다(같은 접수일자 · 업체 · 수요기관의 물품은 한 묶음으로 묶어 보여 주고, 수량 · 단가 · 금액은 물품마다 따로 나옵니다). 변경 차수가 있는 납품요구는 최초 접수일자 기간에 최신 차수의 수량 · 금액으로 보여 줍니다(취소는 수량 0). 나라장터쇼핑몰의 납품요구 정보입니다.',
+        note: '납품요구 접수일자 기준이며 한 행이 물품 하나입니다(같은 접수일자 · 업체 · 수요기관의 물품은 한 묶음으로 묶어 보여 주고, 수량 · 단가 · 금액은 물품마다 따로 나오고 묶음 아래에 합계 금액 행이 붙습니다). 변경 차수가 있는 납품요구는 최초 접수일자 기간에 최신 차수의 수량 · 금액으로 보여 줍니다(취소는 수량 0). 나라장터쇼핑몰의 납품요구 정보입니다.',
       });
       return reply
         .type('text/html; charset=utf-8')
