@@ -122,6 +122,10 @@ test('납품요구 화면: 접수일자 기준으로 수요기관 · 물품 · �
   assert.doesNotMatch(res.body, /납품기한|2026-07-08/);
   // 계약방식 · 납품요구 열도 화면에 없다(사람 결정, 2026-12-15): 계약방식과 납품요구번호는 보이지 않는다. 열 머리글 8개 → 7개.
   assert.doesNotMatch(res.body, /계약방식|제3자단가계약|R26TB01997234/);
+  assert.match(res.body, /묶음 아래에 합계 금액 행이 붙습니다/); // 안내문도 합계 행을 말한다
+  // 열 이름: 단가에는 (원)을 붙이지 않고, 금액은 "금액(VAT포함)"이다(사람 결정, 2026-12-15).
+  assert.match(res.body, /<th class="num">단가<\/th><th class="num">금액\(VAT포함\)<\/th>/);
+  assert.doesNotMatch(res.body, /단가\(원\)|금액\(원\)/);
   assert.equal(((res.body.match(/<thead>[\s\S]*?<\/thead>/) as RegExpMatchArray)[0].match(/<th[ >]/g) ?? []).length, 7);
 });
 
@@ -138,6 +142,23 @@ test('납품요구 화면: 일 · 주 · 업체로 거르고 건수 · 수요기
   const company = (await get('/deliveries?view=month&date=2026-06-15&company=sparrow')).body;
   assert.match(company, /1행/);
   assert.doesNotMatch(company, /가 기관/);
+});
+
+test('납품요구 화면: 합계 행은 금액이 빈 행을 0으로 더하고 모두 비면 "-"이며, 취소(금액 0) 행은 합계에 영향이 없다', async () => {
+  const day = { receivedDate: '2026-06-15' };
+  const { get } = setupD([
+    dRow({ ...day, demanderCode: '1', demanderName: '일부 비움', dlvrReqNo: 'A', prdctSno: '1', productId: 'GA1', amount: 5_000 }),
+    dRow({ ...day, demanderCode: '1', demanderName: '일부 비움', dlvrReqNo: 'A', prdctSno: '2', productId: 'GA2', amount: null }),
+    dRow({ ...day, demanderCode: '2', demanderName: '모두 비움', dlvrReqNo: 'B', productId: 'GB1', amount: null }),
+    dRow({ ...day, demanderCode: '3', demanderName: '취소 포함', dlvrReqNo: 'C', prdctSno: '1', productId: 'GC1', amount: 10_000 }),
+    dRow({ ...day, demanderCode: '3', demanderName: '취소 포함', dlvrReqNo: 'C', prdctSno: '2', productId: 'GC2', chgOrd: 1, qty: 0, amount: 0, incdecQty: -1, incdecAmt: -7_000 }),
+  ]);
+  const body = (await get('/deliveries?view=month&date=2026-06-15')).body;
+  const groups = body.split('<tbody class="grp">').slice(1).map((g) => g.split('</tbody>')[0] as string);
+  const total = (marker: string): string => (groups.find((g) => g.includes(marker))!.match(/<tr class="sub"><td colspan="3" class="num">합계<\/td><td class="num">([^<]*)<\/td>/) as RegExpMatchArray)[1] as string;
+  assert.equal(total('GA1'), '5,000'); // 빈 금액은 0으로 더한다(상단 요약과 같은 규칙)
+  assert.equal(total('GB1'), '-'); // 모두 비면 "-"
+  assert.equal(total('GC1'), '10,000'); // 취소 행(금액 0)은 합계에 영향이 없다
 });
 
 test('납품요구 화면: 같은 접수일자 · 업체 · 수요기관의 물품은 한 묶음으로 보이고, 물품별 수량 · 단가 · 금액은 따로 나온다', async () => {
@@ -157,15 +178,23 @@ test('납품요구 화면: 같은 접수일자 · 업체 · 수요기관의 물�
   assert.equal(groups.length, 4);
   const merged = groups.find((g) => g.includes('SCAN-RAY User'))!;
   // 묶음의 접수일자 · 업체 · 수요기관 칸은 한 번만 나오고 두 행에 걸친다. 물품 · 단가 · 금액은 행마다 따로다.
-  assert.equal((merged.match(/rowspan="2"/g) ?? []).length, 3);
+  assert.equal((merged.match(/rowspan="3"/g) ?? []).length, 3); // 물품 2행 + 합계 행 1행에 걸친다
   assert.equal((merged.match(/\(주\)나일소프트/g) ?? []).length, 1);
   assert.equal((merged.match(/가 기관/g) ?? []).length, 1);
   assert.equal((merged.match(/<tr>/g) ?? []).length, 2);
-  // 칸 수: 묶음 첫 행은 rowspan 3칸 + 물품 · 수량 · 단가 · 금액 4칸 = 7칸(머리글과 같다), 나머지 행은 4칸이다.
-  const rowsOf = merged.split('<tr>').slice(1);
-  assert.deepEqual(rowsOf.map((r) => (r.match(/<td[ >]/g) ?? []).length), [7, 4]);
+  // 칸 수: 묶음 첫 행은 rowspan 3칸 + 물품 · 수량 · 단가 · 금액 4칸 = 7칸(머리글과 같다), 나머지 물품 행은 4칸, 합계 행은 2칸("합계" 라벨 + 금액)이다.
+  const rowsOf = merged.split(/<tr[ >]/).slice(1);
+  assert.deepEqual(rowsOf.map((r) => (r.match(/<td[ >]/g) ?? []).length), [7, 4, 2]);
+  // 건마다 아래에 합계 행이 하나 있고, 총 금액만 적는다(단가 합계는 없다): 3,300,000 + 15,400,000 = 18,700,000
+  assert.equal((merged.match(/<tr class="sub">/g) ?? []).length, 1);
+  assert.match(merged, /<tr class="sub"><td colspan="3" class="num">합계<\/td><td class="num">18,700,000<\/td><\/tr>/);
   assert.match(merged, /SCAN-RAY User[\s\S]*3,300,000[\s\S]*3,300,000[\s\S]*SCAN-RAY Server[\s\S]*15,400,000[\s\S]*15,400,000/);
-  for (const g of groups.filter((x) => x !== merged)) assert.doesNotMatch(g, /rowspan/);
+  // 물품이 하나뿐인 건에도 합계 행이 있다(rowspan 2칸 · 3군데, 합계 = 그 물품 금액).
+  for (const g of groups.filter((x) => x !== merged)) {
+    assert.equal((g.match(/rowspan="2"/g) ?? []).length, 3);
+    assert.equal((g.match(/<tr class="sub">/g) ?? []).length, 1);
+  }
+  assert.match(groups.find((g) => g.includes('Sparrow Std'))!, /<tr class="sub">[^]*7,000,000<\/td><\/tr>/);
   // 요약의 행 수는 물품 기준 그대로다(5행).
   assert.match(body, /5행 · 납품요구 4건 · 수요기관 2곳/);
 });
@@ -206,10 +235,10 @@ test('납품요구 화면: 재판매 건은 제조사 이름을 업체로 보이
   const groups = body.split('<tbody class="grp">').slice(1).map((g) => g.split('</tbody>')[0] as string);
   const resale = groups.find((g) => g.includes('XSCAN'))!;
   const direct = groups.find((g) => g.includes('웹방화벽'))!;
-  assert.match(resale, /<td>나일소프트<\/td>/); // 제조사 표시 이름
+  assert.match(resale, /<td rowspan="2">나일소프트<\/td>/); // 제조사 표시 이름
   // 판매 업체는 제품 칸(같은 <td>) 안에 이어서 적는다(열을 뺀 뒤에도 정보는 남는다)
   assert.match(resale, /<td>(?:(?!<\/td>)[\s\S])*XSCAN(?:(?!<\/td>)[\s\S])*판매: 소프트캠프 주식회사/);
-  assert.match(direct, /<td>\(주\)나일소프트<\/td>/);
+  assert.match(direct, /<td rowspan="2">\(주\)나일소프트<\/td>/);
   assert.doesNotMatch(direct, /판매:/);
 });
 
