@@ -140,6 +140,40 @@ test('모든 화면의 본문 폭이 같게 넓고(탭을 옮겨도 폭이 변�
   assert.match(page, /tbody\.grp td\[rowspan\]\{white-space:nowrap\}/); // 왼쪽 세 칸은 줄바꿈 없음
 });
 
+test('납품요구 화면: 건(묶음)이 20개를 넘으면 쪽으로 나누고, 요약은 전체 기준이다', async () => {
+  // 수요기관이 다른 25건 → 묶음 25개
+  const { get } = setupD(Array.from({ length: 25 }, (_, i) => dRow({ dlvrReqNo: `P${String(i).padStart(2, '0')}`, demanderCode: `D${i}`, demanderName: `기관${i}`, receivedDate: '2026-06-15' })));
+  const groups = (b: string): number => (b.match(/<tbody class="grp">/g) ?? []).length;
+  const first = (await get('/deliveries?view=month&date=2026-06-15')).body;
+  assert.equal(groups(first), 20);
+  assert.match(first, /25행 · 납품요구 25건 · 수요기관 25곳/); // 요약은 쪽과 상관없이 전체
+  assert.match(first, /<nav class="pager row" aria-label="쪽 이동">/);
+  assert.match(first, /25건 중 1–20/);
+  assert.match(first, /<a rel="next" href="\/deliveries\?view=month&amp;date=2026-06-15&amp;page=2">다음 →<\/a>/);
+  assert.doesNotMatch(first, /rel="prev"/); // 첫 쪽에는 쪽 이전이 없다(기간 이전 링크와 다르다)
+  const second = (await get('/deliveries?view=month&date=2026-06-15&page=2')).body;
+  assert.equal(groups(second), 5);
+  assert.match(second, /25건 중 21–25/);
+  assert.match(second, /<a rel="prev" href="\/deliveries\?view=month&amp;date=2026-06-15">← 이전<\/a>/); // 1쪽 주소에는 page가 없다
+  // 이상한 쪽 번호는 오류 없이 맞춘다
+  assert.equal(groups((await get('/deliveries?view=month&date=2026-06-15&page=99')).body), 5);
+  assert.equal(groups((await get('/deliveries?view=month&date=2026-06-15&page=abc')).body), 20);
+  const twice = await get('/deliveries?view=month&date=2026-06-15&page=2&page=2'); // 같은 이름 두 번 → 배열로 들어와도 오류 없이 1쪽
+  assert.equal(twice.statusCode, 200);
+  assert.equal(groups(twice.body), 20);
+  // 업체 조건은 쪽 링크에 남고, 기간 이동 링크(이전 · 다음 달)에는 쪽 번호가 따라가지 않는다
+  const filtered = (await get('/deliveries?view=month&date=2026-06-15&company=nilesoft&page=2')).body;
+  assert.match(filtered, /href="\/deliveries\?view=month&amp;date=2026-06-15&amp;company=nilesoft">← 이전/);
+  assert.doesNotMatch(filtered, /href="[^"]*(?:date=2026-05-01|date=2026-07-01)[^"]*page=/);
+});
+
+test('납품요구 화면: 20건 이하면 쪽 나누기가 없다', async () => {
+  const { get } = setupD(Array.from({ length: 20 }, (_, i) => dRow({ dlvrReqNo: `Q${i}`, demanderCode: `D${i}`, demanderName: `기관${i}` })));
+  const body = (await get('/deliveries?view=month&date=2026-06-15')).body;
+  assert.equal((body.match(/<tbody class="grp">/g) ?? []).length, 20);
+  assert.doesNotMatch(body, /class="pager/);
+});
+
 test('납품요구 화면: 일 · 주 · 업체로 거르고 건수 · 수요기관 수 · 금액 합계를 보여 준다', async () => {
   const { get } = setupD([
     dRow({ dlvrReqNo: 'A', receivedDate: '2026-06-15', amount: 100, demanderCode: '111', demanderName: '가 기관' }),
@@ -761,6 +795,35 @@ test('입찰공고 화면: 낙찰정보 목록에 공고명 · 수요처 · 기�
   assert.match(body, /2026-10-27 11:00/);
   assert.match(body, /href="https:\/\/www\.g2b\.go\.kr\/x\?bidno=R26BK01000001"/);
   assert.doesNotMatch(body, /지난달 낙찰/);
+});
+
+test('입찰공고 화면: 입찰공고 목록과 낙찰정보 목록은 각각 20개씩 쪽으로 나뉜다(쪽 번호는 서로 독립)', async () => {
+  const pad = (i: number): string => String(i).padStart(3, '0');
+  const { db, get } = setupB(Array.from({ length: 25 }, (_, i) => bRow({ bidNtceNo: `B${pad(i)}`, title: `공고-${pad(i)}`, demanderName: `기관${pad(i)}` })));
+  upsertAwards(db, Array.from({ length: 25 }, (_, i) => aRow({ bidNtceNo: `W${pad(i)}`, title: `낙찰-${pad(i)}`, opening: '2026-10-27 11:00' })), '2026-10-29T00:00:00Z');
+  const count = (b: string, re: RegExp): number => (b.match(re) ?? []).length;
+  const bids = (b: string): number => count(b.slice(b.indexOf('<h2>입찰공고</h2>'), b.indexOf('<h2>낙찰정보</h2>')), /공고-\d{3}/g);
+  const awards = (b: string): number => count(b.slice(b.indexOf('<h2>낙찰정보</h2>')), /낙찰-\d{3}/g);
+  const base = '/bids?view=month&date=2026-10-29';
+  const p1 = (await get(base)).body;
+  assert.deepEqual([bids(p1), awards(p1)], [20, 20]);
+  assert.match(p1, /25건 중 1–20/);
+  assert.match(p1, /<a rel="next" href="\/bids\?view=month&amp;date=2026-10-29&amp;page=2">다음 →<\/a>/); // 입찰공고 목록
+  assert.match(p1, /<a rel="next" href="\/bids\?view=month&amp;date=2026-10-29&amp;apage=2">다음 →<\/a>/); // 낙찰정보 목록
+  assert.match(p1, /신규 입찰공고 건수/); // 대시보드는 쪽과 상관없이 그대로
+  // 입찰공고만 2쪽: 낙찰정보는 1쪽 그대로이고, 낙찰정보 쪽 링크는 입찰공고 쪽 번호를 유지한다
+  const p2 = (await get(`${base}&page=2`)).body;
+  assert.deepEqual([bids(p2), awards(p2)], [5, 20]);
+  assert.match(p2, /href="\/bids\?view=month&amp;date=2026-10-29&amp;page=2&amp;apage=2">다음 →/);
+  // 낙찰정보만 2쪽
+  const a2 = (await get(`${base}&apage=2`)).body;
+  assert.deepEqual([bids(a2), awards(a2)], [20, 5]);
+  assert.match(a2, /href="\/bids\?view=month&amp;date=2026-10-29&amp;page=2&amp;apage=2">다음 →/); // 입찰공고 다음 쪽 링크는 낙찰정보 2쪽을 유지
+  // 수요기관 · 키워드 조건은 쪽 링크에 남는다
+  const kw = (await get(`${base}&keyword=${encodeURIComponent('소스코드')}`)).body;
+  assert.match(kw, /href="\/bids\?view=month&amp;date=2026-10-29&amp;keyword=%EC%86%8C%EC%8A%A4%EC%BD%94%EB%93%9C&amp;page=2">다음 →/);
+  // 이상한 쪽 번호
+  assert.deepEqual([bids((await get(`${base}&page=99&apage=zzz`)).body), awards((await get(`${base}&page=99&apage=zzz`)).body)], [5, 20]);
 });
 
 test('입찰공고 화면: 낙찰자 미확정 · 유찰 · 공고 없는 단독 낙찰을 구분해서 보여 준다', async () => {

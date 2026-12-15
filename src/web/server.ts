@@ -13,6 +13,7 @@ import { addDays, periodRange, shiftPeriod, shiftYear, todayKst, yearRange, type
 import { dashboardHtml, TREND_COUNT, type DashItem } from './dashboard.ts';
 import { marketBody } from './market.ts';
 import { esc, won } from './html.ts';
+import { pagerHtml, paginate } from './pager.ts';
 
 export interface ServerOptions {
   db?: DatabaseSync;
@@ -54,6 +55,7 @@ h1{display:flex;align-items:center;gap:10px;font-size:20px;font-weight:700;lette
 .tabs.row{gap:0}.tabs a{padding:5px 14px;border:1px solid var(--line);margin-left:-1px;color:var(--fg);text-decoration:none;background:var(--card)}
 .tabs a:first-child{margin-left:0;border-radius:8px 0 0 8px}.tabs a:last-child{border-radius:0 8px 8px 0}.tabs a.on{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600}
 .nav a,.dl{padding:5px 12px;border:1px solid var(--line);border-radius:8px;color:var(--fg);text-decoration:none;background:var(--card)}.nav a:hover,.dl:hover{border-color:var(--accent);color:var(--accent)}
+.pager{gap:4px;margin-top:14px}.pager a,.pager b{padding:4px 11px;border:1px solid var(--line);border-radius:8px;text-decoration:none;color:var(--fg);background:var(--card)}.pager a:hover{border-color:var(--accent);color:var(--accent)}.pager b{background:var(--accent);border-color:var(--accent);color:#fff}
 select,button{font:inherit;padding:5px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg)}
 button{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;cursor:pointer}button:hover{filter:brightness(1.08)}
 select:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
@@ -196,9 +198,9 @@ ${s.after ?? ''}
 
 // 같은 접수일자 · 업체 · 수요기관의 물품(User · Server처럼 나뉜 품목)은 한 묶음으로 보인다(묶는 기준은 groupDeliveries).
 // 접수일자 · 업체(제조사) · 수요기관 칸은 묶음에 한 번만 나오고(rowspan), 물품 · 수량 · 단가 · 금액은 물품마다 따로 나오고, 묶음(건) 아래에 합계 행이 하나 붙는다(총 금액만, 단가 합계는 없다; 사람 결정 2026-12-15). 재판매면 판매 업체와 변경 · 취소 표시는 제품 칸에 붙는다(계약방식 · 납품요구번호 열은 사람 결정으로 뺐다).
-function deliveriesBody(rows: DeliveryRow[], labels: Map<string, string>): string {
-  if (rows.length === 0) return '<div class="empty muted">해당 기간에 수집된 납품요구가 없습니다.</div>';
-  const body = groupDeliveries(rows)
+function deliveriesBody(groups: DeliveryRow[][], labels: Map<string, string>): string {
+  if (groups.length === 0) return '<div class="empty muted">해당 기간에 수집된 납품요구가 없습니다.</div>';
+  const body = groups
     .map((group) => {
       const first = group[0] as DeliveryRow;
       const label = (r: DeliveryRow): string => labels.get(r.companyId) ?? r.companyName;
@@ -352,10 +354,16 @@ export function buildServer(opts: ServerOptions = {}) {
       const controls =
         `<select name="demander" aria-label="수요기관">${[opt('', '전체 수요기관', demander), ...demanders.map((d) => opt(d, d, demander))].join('')}</select>` +
         `<select name="keyword" aria-label="공고 키워드">${[opt('', '전체 키워드', keyword), ...keywords.map((k) => opt(k, k, keyword))].join('')}</select>`;
+      // 입찰공고 · 낙찰정보 목록은 각각 20개씩 쪽으로 나뉜다. 쪽 번호는 서로 독립이라 한쪽 링크는 다른 쪽 번호를 유지한다.
+      const bidPage = paginate(rows, q['page']);
+      const awardPage = paginate(awards, q['apage']);
+      const pageHref = (bidNo: number, awardNo: number): string => href('bids', view, date, '', { demander, keyword, page: bidNo === 1 ? '' : String(bidNo), apage: awardNo === 1 ? '' : String(awardNo) });
+      const bidPager = pagerHtml(bidPage, (n) => pageHref(n, awardPage.page), '건');
+      const awardPager = pagerHtml(awardPage, (n) => pageHref(bidPage.page, n), '건');
       const html = shell({
         page: 'bids', view, date, company: '', companies: [], range, title: '입찰공고',
         summary: `${rows.length}건 · 수요기관 ${new Set(rows.map((r) => r.demanderName)).size}곳 · 낙찰 ${awards.length}건`,
-        before: dashboard, body: `<h2>입찰공고</h2>${bidsBody(rows)}`, after: `<div class="card"><h2>낙찰정보</h2>${awardsBody(awards)}</div>`, controls, extra: { demander, keyword },
+        before: dashboard, body: `<h2>입찰공고</h2>${bidsBody(bidPage.items)}${bidPager}`, after: `<div class="card"><h2>낙찰정보</h2>${awardsBody(awardPage.items)}${awardPager}</div>`, controls, extra: { demander, keyword },
         note: '입찰공고는 공고일자, 낙찰정보는 개찰일자 기준이며 공고명에 필터 키워드(대소문자 무시 포함)가 있는 것만 저장합니다. 입찰공고의 금액은 추정가격입니다(요구사항의 "기초금액"은 입찰공고 응답에는 없고 낙찰정보에는 있습니다). 정정 · 재입찰 공고는 차수가 다른 행이고, 낙찰자는 개찰 며칠 뒤에 확정되어 그 전에는 "낙찰자 미확정"으로 보입니다(다시 받으면 갱신). 한 공고에 낙찰자가 여럿(품목별)이면 처음 만난 낙찰자만 보입니다.',
       });
       return reply
@@ -428,8 +436,11 @@ export function buildServer(opts: ServerOptions = {}) {
       const total = rows.reduce((sum, r) => sum + (r.amount ?? 0), 0);
       const requests = new Set(rows.map((r) => r.dlvrReqNo)).size;
       const demanders = new Set(rows.map((r) => r.demanderCode || r.demanderName)).size;
+      // 한 쪽에 건(묶음) 20개씩. 요약은 쪽과 상관없이 전체 기준이다.
+      const paged = paginate(groupDeliveries(rows), (req.query as Record<string, string | undefined>)['page']);
+      const pager = pagerHtml(paged, (n) => href(page, view, date, company, { page: n === 1 ? '' : String(n) }), '건');
       const html = shell({
-        ...base, title: '납품요구', summary: `${rows.length}행 · 납품요구 ${requests}건 · 수요기관 ${demanders}곳 · 합계 ${won(total)}원`, body: deliveriesBody(rows, new Map(companies.map((c) => [c.id, c.label]))),
+        ...base, title: '납품요구', summary: `${rows.length}행 · 납품요구 ${requests}건 · 수요기관 ${demanders}곳 · 합계 ${won(total)}원`, body: `${deliveriesBody(paged.items, new Map(companies.map((c) => [c.id, c.label])))}${pager}`,
         note: '납품요구 접수일자 기준이며 한 행이 물품 하나입니다(같은 접수일자 · 업체 · 수요기관의 물품은 한 묶음으로 묶어 보여 주고, 수량 · 단가 · 금액은 물품마다 따로 나오고 묶음 아래에 합계 금액 행이 붙습니다). 변경 차수가 있는 납품요구는 최초 접수일자 기간에 최신 차수의 수량 · 금액으로 보여 줍니다(취소는 수량 0). 나라장터쇼핑몰의 납품요구 정보입니다.',
       });
       return reply
