@@ -28,8 +28,6 @@ export function brief(n: number): string {
 const shareCell = (share: number, max: number): string =>
   `<td class="share"><span>${share.toFixed(1)}%</span><div class="bar" style="width:${max > 0 ? Math.round((share / max) * 100) : 0}%"></div></td>`;
 
-const BAR_NOTE = '<p class="muted">막대는 표 안에서 가장 큰 값을 기준으로 한 상대 길이입니다(숫자가 실제 점유율).</p>';
-
 const empty = (text: string): string => `<div class="empty muted">${esc(text)}</div>`;
 
 function kpis(input: MarketInput, ourLabel: string, ourRank: number | null): string {
@@ -50,20 +48,19 @@ function comparison(input: MarketInput): string {
   const rows = compare
     .map((c) => `<tr${c.id === input.ourId ? ' class="ours"' : ''}><td>${esc(c.label)}</td><td class="num">${won(c.amount)}</td>${shareCell(c.share, max)}<td class="num">${won(c.requests)}</td></tr>`)
     .join('');
-  return `<div class="card"><h2>경쟁사 비교</h2><div class="tablewrap"><table class="compact"><thead><tr><th>업체</th><th class="num">금액(원)</th><th>시장 점유율</th><th class="num">납품요구</th></tr></thead><tbody>${rows}</tbody></table></div>${BAR_NOTE}</div>`;
+  return `<div class="card"><h2>경쟁사 비교</h2><div class="tablewrap"><table class="compact"><thead><tr><th>업체</th><th class="num">금액(원)</th><th>시장 점유율</th><th class="num">납품요구</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 
 function rankingCard(input: MarketInput): string {
   const r = ranking(input.rows, input.companies, RANK_TOP, input.ourId);
   if (r.rows.length === 0) return `<div class="card"><h2>제조사 순위</h2>${empty('선택 기간에 수집된 시장 데이터가 없습니다.')}</div>`;
   const max = Math.max(0, ...r.rows.map((x) => x.share));
-  const tag = (x: { monitored: boolean; ours: boolean }): string => (x.ours ? '' : x.monitored ? ' <span class="chip">모니터링</span>' : ' <span class="chip warn">새 경쟁사 후보</span>');
+  const tag = (x: { monitored: boolean; ours: boolean }): string => (x.ours || x.monitored ? '' : ' <span class="chip warn">새 경쟁사 후보</span>');
   const rows = r.rows
     .map((x, i) => `<tr${x.ours ? ' class="ours"' : ''}><td class="num">${i + 1}</td><td>${esc(x.maker)}${tag(x)}</td><td class="num">${won(x.amount)}</td>${shareCell(x.share, max)}<td class="num">${won(x.requests)}</td></tr>`)
     .join('');
   const rest = r.rest.makers === 0 ? '' : `<tr><td></td><td class="muted">나머지 ${r.rest.makers}곳</td><td class="num">${won(r.rest.amount)}</td><td class="share"><span>${r.rest.share.toFixed(1)}%</span></td><td></td></tr>`;
-  return `<div class="card"><h2>제조사 순위</h2><div class="tablewrap"><table class="compact"><thead><tr><th class="num">#</th><th>제조사</th><th class="num">금액(원)</th><th>시장 점유율</th><th class="num">납품요구</th></tr></thead><tbody>${rows}${rest}</tbody></table></div>
-${BAR_NOTE}</div>`;
+  return `<div class="card"><h2>제조사 순위</h2><div class="tablewrap"><table class="compact"><thead><tr><th class="num">#</th><th>제조사</th><th class="num">금액(원)</th><th>시장 점유율</th><th class="num">납품요구</th></tr></thead><tbody>${rows}${rest}</tbody></table></div></div>`;
 }
 
 function topCards(input: MarketInput, label: string): string {
@@ -81,7 +78,7 @@ function monthly(input: MarketInput, ourLabel: string): string {
   const rows = series
     .map((s) => `<tr><td>${esc(s.month)}${s.month === input.todayMonth ? '<span class="muted"> (진행 중)</span>' : ''}</td><td class="num">${won(s.market)}</td><td class="num">${won(s.ours)}</td>${shareCell(s.share, max)}</tr>`)
     .join('');
-  return `<div class="card"><h2>${esc(input.trendTitle)} (${esc(ourLabel)} 점유율)</h2><div class="tablewrap"><table class="compact"><thead><tr><th>월</th><th class="num">시장 금액(원)</th><th class="num">${esc(ourLabel)} 금액(원)</th><th>점유율</th></tr></thead><tbody>${rows}</tbody></table></div>${BAR_NOTE}</div>`;
+  return `<div class="card"><h2>${esc(input.trendTitle)} (${esc(ourLabel)} 점유율)</h2><div class="tablewrap"><table class="compact"><thead><tr><th>월</th><th class="num">시장 금액(원)</th><th class="num">${esc(ourLabel)} 금액(원)</th><th>점유율</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 
 // 시장 통계 본문. 선택 기간에 시장 데이터가 하나도 없으면 안내만 보여 준다.
