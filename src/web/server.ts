@@ -159,7 +159,7 @@ interface Shell {
   // 본문 카드 아래에 이어 붙이는 카드(입찰공고 화면의 낙찰정보 목록), 위에 놓는 영역(입찰 · 낙찰 대시보드).
   after?: string;
   before?: string;
-  // 입찰공고 화면처럼 업체 선택 대신 쓰는 조회 조건(선택 상자 HTML)과 그 값(이동 링크에 싣는다). 있으면 업체 선택 · 엑셀 링크는 없다.
+  // 입찰공고 화면처럼 업체 선택 대신 쓰는 조회 조건(선택 상자 HTML)과 그 값(이동 링크에 싣는다). 있으면 업체 선택 · 엑셀 링크는 없고, 빈 문자열이면 조회 조건 자체가 없는 화면(시장 통계)이라 조회 단추도 없다.
   controls?: string; extra?: Record<string, string>;
   // 본문이 자체 카드들을 가질 때 바깥 카드를 두지 않는다.
   bare?: boolean;
@@ -184,8 +184,8 @@ ${HEADER}
 <div class="card"><form method="get" action="${PATH[page]}" class="row"><input type="hidden" name="view" value="${view}"><input type="hidden" name="date" value="${esc(date)}">
 <span class="tabs row">${tabs}</span>
 <span class="nav row"><a href="${esc(href(page, view, shiftOf(view, date, -1), company, extra))}">← 이전</a><a href="${esc(href(page, view, shiftOf(view, date, 1), company, extra))}">다음 →</a></span>
-${s.controls ?? `<select name="company" aria-label="업체">${options}</select>`}<button type="submit">조회</button>
-${s.controls ? '' : `<a class="dl" href="${esc(exportHref)}" title="고른 날짜가 속한 달 전체를 엑셀로 내려받습니다">엑셀 내보내기</a>`}
+${s.controls ?? `<select name="company" aria-label="업체">${options}</select>`}${s.controls === '' ? '' : '<button type="submit">조회</button>'}
+${s.controls !== undefined ? '' : `<a class="dl" href="${esc(exportHref)}" title="고른 날짜가 속한 달 전체를 엑셀로 내려받습니다">엑셀 내보내기</a>`}
 <span class="grow"></span><b>${esc(s.range.from)} ~ ${esc(s.range.to)}</b><span class="muted">${esc(s.summary)}</span></form></div>
 ${s.before ?? ''}
 ${s.bare ? s.body : `<div class="card">${s.body}</div>`}
@@ -364,16 +364,15 @@ export function buildServer(opts: ServerOptions = {}) {
     });
 
     // 시장 통계 화면: 보안 소프트웨어 분류 납품요구 전체(모든 판매 업체)에서 시장 · 스패로우 · 경쟁사 금액과 점유율을 보여 준다.
-    // 일/주/월 기간은 최초 접수일자 기준이고, 업체는 상위 수요기관 · 제품의 대상이다(기본은 스패로우).
+    // 일/주/월/연 기간은 최초 접수일자 기준이다. 업체 선택은 없고 상위 수요기관은 스패로우 기준이다.
     app.get('/market', async (req, reply) => {
       const q = req.query as Record<string, string | undefined>;
-      // 연 단위는 이 화면에만 있다: 날짜 · 업체 검증은 공통 함수로 하고 view만 따로 본다.
+      // 연 단위는 이 화면에만 있다: 날짜 검증은 공통 함수로 하고 view만 따로 본다(업체 조건은 없다).
       const isYear = q['view'] === 'year';
       const base = parseConditions({ ...(q['view'] === undefined || isYear ? {} : { view: q['view'] }), ...(q['date'] === undefined ? {} : { date: q['date'] }) });
       const cond = base === null ? null : { ...base, view: (isYear ? 'year' : base.view) as ViewKey };
       const ourId = companies.some((c) => c.id === OUR_COMPANY_ID) ? OUR_COMPANY_ID : (companies[0]?.id ?? '');
-      const selectedId = q['company'] ?? ourId;
-      if (!cond || (selectedId !== '' && !companies.some((c) => c.id === selectedId))) return reply.code(400).type('text/plain; charset=utf-8').send(BAD);
+      if (!cond) return reply.code(400).type('text/plain; charset=utf-8').send(BAD);
       const { view, date } = cond;
       const range = rangeOf(view, date);
       // 시장은 확인 대상 제품만이다(보안 소프트웨어 분류 전체가 아니다).
@@ -397,10 +396,9 @@ export function buildServer(opts: ServerOptions = {}) {
           months.push({ month: r.from.slice(0, 7), rows: load(r) });
         }
       }
-      const { summary, body } = marketBody({ rows, months, companies, ourId, selectedId, todayMonth, trendTitle });
-      const controls = `<select name="company" aria-label="업체">${companies.map((c) => `<option value="${esc(c.id)}"${c.id === selectedId ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>`;
+      const { summary, body } = marketBody({ rows, months, companies, ourId, todayMonth, trendTitle });
       const html = shell({
-        page: 'market', view, date, company: '', companies: [], range, title: '시장 통계', summary, body, bare: true, views: MARKET_VIEWS, controls, extra: { company: selectedId },
+        page: 'market', view, date, company: '', companies: [], range, title: '시장 통계', summary, body, bare: true, views: MARKET_VIEWS, controls: '',
         note: '시장은 나라장터쇼핑몰 납품요구 중 보안 소프트웨어 분류(43233205)에서 모니터링 업체의 확인 대상 제품만 모은 것이며(분류 전체가 아닙니다), 직접 계약 · 입찰은 포함하지 않습니다. 제조사는 규격명의 둘째 항목이며 금액은 변경 차수를 반영한 값(취소는 0)입니다. 기간은 최초 접수일자 기준입니다.',
       });
       return reply
