@@ -8,8 +8,6 @@ export interface MarketInput {
   months: { month: string; rows: MarketRow[] }[];
   companies: Company[];
   ourId: string;
-  // 상위 수요기관의 대상 업체.
-  selectedId: string;
   // 오늘이 속한 달(YYYY-MM). 월별 추이에서 이 달은 어제까지의 부분 값이라 표시한다.
   todayMonth: string;
   // 월별 추이 카드의 제목(최근 6개월 또는 연 단위의 "N년 월별 추이"). months는 최신 달부터 주어진다.
@@ -90,7 +88,6 @@ function monthly(input: MarketInput, ourLabel: string): string {
 export function marketBody(input: MarketInput): { summary: string; body: string } {
   const total = marketTotals(input.rows);
   const ourLabel = input.companies.find((c) => c.id === input.ourId)?.label ?? '';
-  const selected = input.companies.find((c) => c.id === input.selectedId)?.label ?? ourLabel;
   const summary = `AST 도구 시장 ${brief(total.amount)} · 납품요구 ${won(total.requests)}건`;
   if (input.rows.length === 0 && input.months.every((m) => m.rows.length === 0)) {
     return { summary, body: empty('수집된 시장 데이터가 없습니다. 납품요구를 수집하면 채워집니다.') };
@@ -98,5 +95,5 @@ export function marketBody(input: MarketInput): { summary: string; body: string 
   const stats = ranking(input.rows, input.companies, Number.MAX_SAFE_INTEGER, input.ourId).rows;
   const ourIndex = stats.findIndex((s) => s.ours);
   const ourRank = ourIndex >= 0 && (stats[ourIndex]?.amount ?? 0) > 0 ? ourIndex + 1 : null;
-  return { summary, body: `${kpis(input, ourLabel, ourRank)}\n${comparison(input)}\n${rankingCard(input)}\n${topCards(input, selected)}\n${monthly(input, ourLabel)}` };
+  return { summary, body: `${kpis(input, ourLabel, ourRank)}\n${comparison(input)}\n${rankingCard(input)}\n${topCards(input, ourLabel)}\n${monthly(input, ourLabel)}` };
 }

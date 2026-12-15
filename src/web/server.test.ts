@@ -64,6 +64,9 @@ test('수집 실행 상태: 기록 없음 / 성공 / 실패 사유', async () =>
 test('이전 · 다음 링크와 단위 전환 링크를 만든다', async () => {
   const { get } = setup();
   const body = (await get('/deliveries?view=month&date=2026-10-29&company=sparrow')).body;
+  // 납품요구 화면은 업체 선택 상자와 조회 단추를 그대로 가진다(시장 통계에서만 뺐다).
+  assert.match(body, /<select name="company" aria-label="업체">/);
+  assert.match(body, /<button type="submit">조회<\/button>/);
   assert.match(body, /href="\/deliveries\?view=month&amp;date=2026-09-01&amp;company=sparrow"/);
   assert.match(body, /href="\/deliveries\?view=month&amp;date=2026-11-01&amp;company=sparrow"/);
   assert.match(body, /href="\/deliveries\?view=week&amp;date=2026-10-29&amp;company=sparrow"/);
@@ -357,17 +360,19 @@ test('시장 통계 화면: 시장은 확인 대상 제품만이다 (모니터�
   assert.match(body, /확인 대상 제품/); // 범위 안내
 });
 
-test('시장 통계 화면: 상위 수요기관은 고른 업체 기준이고 기본은 스패로우다 (상위 제품 표는 없다)', async () => {
+test('시장 통계 화면: 업체 선택은 없고 상위 수요기관은 스패로우 기준이다 (상위 제품 표도 없다)', async () => {
   const { get } = setupM(marketRows());
   const pick = (body: string) => body.slice(body.indexOf('상위 수요기관'), body.indexOf('최근 6개월'));
   const def = pick((await get('/market?view=month&date=2026-12-14')).body);
   assert.match(def, /가 기관/);
   assert.doesNotMatch(def, /나 기관/);
   assert.doesNotMatch((await get('/market?view=month&date=2026-12-14')).body, /상위 제품|제품일/);
-  const nile = pick((await get('/market?view=month&date=2026-12-14&company=nilesoft')).body);
-  assert.match(nile, /나 기관/);
-  assert.doesNotMatch(nile, /가 기관/);
-  assert.match((await get('/market?view=month&date=2026-12-14&company=nilesoft')).body, /<option value="nilesoft" selected>/);
+  // 업체 선택 상자 · 조회 단추 · 엑셀 링크가 없고, 옛 주소의 company 값은 무시한다(스패로우 기준 그대로).
+  const whole = (await get('/market?view=month&date=2026-12-14')).body;
+  assert.doesNotMatch(whole, /<select|name="company"|<button|export\.xlsx|company=/);
+  const old = pick((await get('/market?view=month&date=2026-12-14&company=nilesoft')).body);
+  assert.match(old, /가 기관/);
+  assert.doesNotMatch(old, /나 기관/);
 });
 
 test('시장 통계 화면: 최근 6개월 추이에 월별 시장 금액 · 스패로우 금액 · 점유율이 나온다', async () => {
@@ -406,7 +411,8 @@ test('시장 통계 화면: 데이터의 HTML은 이스케이프되고, 데이�
   const res = await empty.get('/market?view=month&date=2026-12-14');
   assert.equal(res.statusCode, 200);
   assert.match(res.body, /수집된 시장 데이터가 없습니다/);
-  for (const url of ['/market?view=decade', '/market?date=abc', '/market?company=nope']) assert.equal((await empty.get(url)).statusCode, 400, url);
+  for (const url of ['/market?view=decade', '/market?date=abc']) assert.equal((await empty.get(url)).statusCode, 400, url);
+  assert.equal((await empty.get('/market?company=nope')).statusCode, 200); // 업체 선택이 없어져 옛 주소의 company 값은 무시한다
 });
 
 test('시장 통계 화면: 연 단위 보기는 그 해 전체를 합치고 월별 추이를 최신순으로 보여 준다', async () => {
@@ -415,7 +421,7 @@ test('시장 통계 화면: 연 단위 보기는 그 해 전체를 합치고 월
   assert.equal(res.statusCode, 200);
   const body = res.body;
   assert.match(body, /2026-01-01 ~ 2026-12-31/);
-  assert.match(body, /href="\/market\?view=year&amp;date=2026-11-15&amp;company=sparrow"[^>]*>년/);
+  assert.match(body, /href="\/market\?view=year&amp;date=2026-11-15"[^>]*>년/);
   assert.match(body, /15\.0억원/); // 10월 2억 + 11월 4억 + 12월 9억 (확인 대상 제품만)
   assert.match(body, /80\.0%/); // 스패로우 12억 / 15억
   assert.doesNotMatch(body, /직전 대비/);
@@ -428,8 +434,8 @@ test('시장 통계 화면: 연 단위 보기는 그 해 전체를 합치고 월
   assert.match(body, /href="\/bids\?view=month&amp;date=2026-11-15"[^>]*>입찰공고/);
   assert.equal((await get('/deliveries?view=month&date=2026-11-15')).statusCode, 200);
   // 이전 · 다음은 한 해씩
-  assert.match(body, /href="\/market\?view=year&amp;date=2025-01-01&amp;company=sparrow"/);
-  assert.match(body, /href="\/market\?view=year&amp;date=2027-01-01&amp;company=sparrow"/);
+  assert.match(body, /href="\/market\?view=year&amp;date=2025-01-01"/);
+  assert.match(body, /href="\/market\?view=year&amp;date=2027-01-01"/);
 });
 
 test('시장 통계 화면: 연 단위 월별 추이는 오늘이 속한 달까지만, 과거 해는 12개월 전부, 미래 해는 빈 안내다', async () => {
@@ -600,6 +606,7 @@ test('입찰공고 화면: 수요기관 · 키워드 · 일/주 기간으로 거
   assert.doesNotMatch(kw, /나 공고/);
   // 수요기관 선택지는 그 기간에 나온 기관, 키워드 선택지는 설정의 키워드다.
   assert.match(month, /<option value="나 기관">/);
+  assert.match(month, /<button type="submit">조회<\/button>/); // 입찰공고 화면도 조회 단추가 있다
   assert.match(month, /<option value="솔루션">/);
 });
 
