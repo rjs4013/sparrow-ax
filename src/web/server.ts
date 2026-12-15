@@ -195,7 +195,7 @@ ${s.after ?? ''}
 }
 
 // 같은 접수일자 · 업체 · 수요기관의 물품(User · Server처럼 나뉜 품목)은 한 묶음으로 보인다(묶는 기준은 groupDeliveries).
-// 접수일자 · 업체(제조사) · 수요기관 칸은 묶음에 한 번만 나오고(rowspan), 물품 · 수량 · 단가 · 금액 · 납품요구(재판매면 판매 업체)는 물품마다 따로 나온다.
+// 접수일자 · 업체(제조사) · 수요기관 칸은 묶음에 한 번만 나오고(rowspan), 물품 · 수량 · 단가 · 금액은 물품마다 따로 나온다. 재판매면 판매 업체와 변경 · 취소 표시는 제품 칸에 붙는다(계약방식 · 납품요구번호 열은 사람 결정으로 뺐다).
 function deliveriesBody(rows: DeliveryRow[], labels: Map<string, string>): string {
   if (rows.length === 0) return '<div class="empty muted">해당 기간에 수집된 납품요구가 없습니다.</div>';
   const body = groupDeliveries(rows)
@@ -208,16 +208,16 @@ function deliveriesBody(rows: DeliveryRow[], labels: Map<string, string>): strin
           // 변경 차수에서 수량이 0이 되면 취소다(실측: 변경 1차에서 수량 0 · 금액 0 · 증감 음수).
           const flags = `${r.finalYn ? '' : '<span class="chip warn">최종 아님</span>'}${r.chgOrd > 0 ? `<span class="chip">변경 ${r.chgOrd}차</span>` : ''}${r.chgOrd > 0 && r.qty === 0 ? '<span class="chip warn">취소(수량 0)</span>' : ''}`;
           const resale = isResale(r, label(r)) ? `<div class="muted">판매: ${esc(r.companyName)}</div>` : '';
-          const product = `${idChips(r.productId !== '', r.verified, r.idConflict)}<div class="muted">${esc(r.productId)}${r.productName ? ` ${esc(r.productName)}` : ''}</div>`;
+          const product = `${idChips(r.productId !== '', r.verified, r.idConflict)}<div class="muted">${esc(r.productId)}${r.productName ? ` ${esc(r.productName)}` : ''}</div>${resale}${flags}`;
           const head = i === 0
             ? `<td${span}>${esc(first.receivedDate)}</td><td${span}>${esc(makerName(first, label(first)))}</td><td${span}>${esc(first.demanderName)}<div class="muted">${esc(first.demanderKind)}${first.demanderCode ? ` · ${esc(first.demanderCode)}` : ''}</div></td>`
             : '';
-          return `<tr>${head}<td>${product}</td><td class="num">${r.qty === null ? '-' : won(r.qty)}</td><td class="num">${won(r.unitPrice)}</td><td class="num">${won(r.amount)}</td><td>${esc(r.contractStyle)}<div class="muted">${esc(r.dlvrReqNo)}</div>${resale}${flags}</td></tr>`;
+          return `<tr>${head}<td>${product}</td><td class="num">${r.qty === null ? '-' : won(r.qty)}</td><td class="num">${won(r.unitPrice)}</td><td class="num">${won(r.amount)}</td></tr>`;
         })
         .join('')}</tbody>`;
     })
     .join('');
-  return `<div class="tablewrap"><table><thead><tr><th>접수일자</th><th>업체</th><th>수요기관</th><th>제품</th><th class="num">수량</th><th class="num">단가(원)</th><th class="num">금액(원)</th><th>계약방식 · 납품요구</th></tr></thead>${body}</table></div>`;
+  return `<div class="tablewrap"><table><thead><tr><th>접수일자</th><th>업체</th><th>수요기관</th><th>제품</th><th class="num">수량</th><th class="num">단가(원)</th><th class="num">금액(원)</th></tr></thead>${body}</table></div>`;
 }
 
 // 외부 링크는 http(s)만 링크로 만든다(javascript: 같은 값 방어).

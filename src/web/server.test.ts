@@ -120,7 +120,9 @@ test('납품요구 화면: 접수일자 기준으로 수요기관 · 물품 · �
   assert.doesNotMatch(res.body, /지난달 기관/);
   // 납품기한 열은 화면에 없다(사람 결정, 2026-12-14). 열 머리글 9개 → 8개.
   assert.doesNotMatch(res.body, /납품기한|2026-07-08/);
-  assert.equal(((res.body.match(/<thead>[\s\S]*?<\/thead>/) as RegExpMatchArray)[0].match(/<th[ >]/g) ?? []).length, 8);
+  // 계약방식 · 납품요구 열도 화면에 없다(사람 결정, 2026-12-15): 계약방식과 납품요구번호는 보이지 않는다. 열 머리글 8개 → 7개.
+  assert.doesNotMatch(res.body, /계약방식|제3자단가계약|R26TB01997234/);
+  assert.equal(((res.body.match(/<thead>[\s\S]*?<\/thead>/) as RegExpMatchArray)[0].match(/<th[ >]/g) ?? []).length, 7);
 });
 
 test('납품요구 화면: 일 · 주 · 업체로 거르고 건수 · 수요기관 수 · 금액 합계를 보여 준다', async () => {
@@ -159,6 +161,9 @@ test('납품요구 화면: 같은 접수일자 · 업체 · 수요기관의 물�
   assert.equal((merged.match(/\(주\)나일소프트/g) ?? []).length, 1);
   assert.equal((merged.match(/가 기관/g) ?? []).length, 1);
   assert.equal((merged.match(/<tr>/g) ?? []).length, 2);
+  // 칸 수: 묶음 첫 행은 rowspan 3칸 + 물품 · 수량 · 단가 · 금액 4칸 = 7칸(머리글과 같다), 나머지 행은 4칸이다.
+  const rowsOf = merged.split('<tr>').slice(1);
+  assert.deepEqual(rowsOf.map((r) => (r.match(/<td[ >]/g) ?? []).length), [7, 4]);
   assert.match(merged, /SCAN-RAY User[\s\S]*3,300,000[\s\S]*3,300,000[\s\S]*SCAN-RAY Server[\s\S]*15,400,000[\s\S]*15,400,000/);
   for (const g of groups.filter((x) => x !== merged)) assert.doesNotMatch(g, /rowspan/);
   // 요약의 행 수는 물품 기준 그대로다(5행).
@@ -202,7 +207,8 @@ test('납품요구 화면: 재판매 건은 제조사 이름을 업체로 보이
   const resale = groups.find((g) => g.includes('XSCAN'))!;
   const direct = groups.find((g) => g.includes('웹방화벽'))!;
   assert.match(resale, /<td>나일소프트<\/td>/); // 제조사 표시 이름
-  assert.match(resale, /판매: 소프트캠프 주식회사/);
+  // 판매 업체는 제품 칸(같은 <td>) 안에 이어서 적는다(열을 뺀 뒤에도 정보는 남는다)
+  assert.match(resale, /<td>(?:(?!<\/td>)[\s\S])*XSCAN(?:(?!<\/td>)[\s\S])*판매: 소프트캠프 주식회사/);
   assert.match(direct, /<td>\(주\)나일소프트<\/td>/);
   assert.doesNotMatch(direct, /판매:/);
 });
