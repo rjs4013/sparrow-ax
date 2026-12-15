@@ -70,14 +70,14 @@ test('우리 업체(상호 정확 일치) 행만 저장 행으로 바꾼다', as
     unitPrice: 45_500_000, qty: 1, amount: 45_500_000, deadline: '2026-07-08', contractNo: '002461624', contractStyle: '제3자단가계약',
     finalYn: true, incdecQty: 1, incdecAmt: 45_500_000, verified: true, idConflict: false,
   });
-  assert.deepEqual(stats, { fetched: 2, companyMatched: 1, categoryMismatch: 0, marketRows: 2, marketSkipped: 0 });
+  assert.deepEqual(stats, { fetched: 2, companyMatched: 1, categoryMismatch: 0, unlisted: 0, marketRows: 2, marketSkipped: 0 });
 });
 
 test('판매 업체가 달라도 규격명의 제조사가 우리 업체면 그 업체 실적이다 (판매 업체명은 그대로 저장)', async () => {
   const spec = (maker: string) => `보안소프트웨어, ${maker}, XSCAN Server Runtime V1.0, 서버보안SBOM솔루션, 1Server`;
   const client = fakeClient([page([
     item({ prdctSno: '1', corpNm: '소프트캠프 주식회사', prdctIdntNoNm: spec('에이') }), // 재판매: 제조사만 우리 업체
-    item({ prdctSno: '2', corpNm: '주식회사 에이', prdctIdntNoNm: spec('비') }), // 제조사가 우선: 판매 업체는 에이여도 비의 제품
+    item({ prdctSno: '2', corpNm: '주식회사 에이', prdctIdntNoNm: spec('비'), prdctIdntNo: '11111111' }), // 제조사가 우선: 판매 업체는 에이여도 비의 제품
     item({ prdctSno: '3', corpNm: '주식회사 에이', prdctIdntNoNm: '웹방화벽' }), // 규격명에 제조사 형식이 없으면 판매 업체명으로 판정
     item({ prdctSno: '4', corpNm: '소프트캠프 주식회사', prdctIdntNoNm: spec('다른제조사') }), // 둘 다 우리 업체가 아니다
     item({ prdctSno: '5', corpNm: '소프트캠프 주식회사', prdctIdntNoNm: spec('에이'), prdctClsfcNo: '43211503' }), // 제조사가 맞아도 분류번호가 다르면 제외
@@ -86,7 +86,7 @@ test('판매 업체가 달라도 규격명의 제조사가 우리 업체면 그 
   assert.deepEqual(rows.map((r) => [r.prdctSno, r.companyId, r.companyName]), [
     ['1', 'a', '소프트캠프 주식회사'], ['2', 'b', '주식회사 에이'], ['3', 'a', '주식회사 에이'],
   ]);
-  assert.deepEqual(stats, { fetched: 5, companyMatched: 4, categoryMismatch: 1, marketRows: 4, marketSkipped: 0 });
+  assert.deepEqual(stats, { fetched: 5, companyMatched: 4, categoryMismatch: 1, unlisted: 0, marketRows: 4, marketSkipped: 0 });
 });
 
 test('시장 전체: 우리 업체가 아닌 행도 분류번호가 맞으면 시장 행으로 모으고(제조사 포함), 분류번호가 다르면 제외한다', async () => {
@@ -122,14 +122,15 @@ test('분류번호가 보안 소프트웨어가 아니면 건너뛰고 건수에
   assert.equal(stats.categoryMismatch, 1);
 });
 
-test('식별번호: 목록 밖은 verified=false, 여러 업체에 걸친 번호는 대조 필요, 비어 있으면 둘 다 false', async () => {
+test('식별번호: 목록 밖(번호는 있으나 업체 목록에 없음)은 저장하지 않고 세며, 여러 업체에 걸친 번호는 대조 필요, 비어 있으면 둘 다 false로 저장한다', async () => {
   const client = fakeClient([page([
     item({ prdctSno: '1', prdctIdntNo: '77777777' }),
     item({ prdctSno: '2', prdctIdntNo: '11111111' }),
     item({ prdctSno: '3', prdctIdntNo: '' }),
   ])]);
-  const { rows } = await collect(client);
-  assert.deepEqual(rows.map((r) => [r.prdctSno, r.verified, r.idConflict]), [['1', false, false], ['2', true, true], ['3', false, false]]);
+  const { rows, stats } = await collect(client);
+  assert.deepEqual(rows.map((r) => [r.prdctSno, r.verified, r.idConflict]), [['2', true, true], ['3', false, false]]);
+  assert.equal(stats.unlisted, 1);
 });
 
 test('변경 차수 · 빈 금액 · 쉼표가 든 숫자를 읽는다', async () => {
@@ -162,6 +163,16 @@ const setup = () => {
   return db;
 };
 
+test('백필: 목록 밖 행은 저장하지 않고 실행 기록 메모에 개수를 남긴다', async () => {
+  const db = setup();
+  const client = fakeClient([page([item(), item({ prdctSno: '2', prdctIdntNo: '77777777' })])]); // 두 번째는 업체 목록에 없는 식별번호
+  const r = await runDeliveryBackfill({ db, client, matcher, range: { from: '2026-06-01', to: '2026-06-30' }, maxCalls: 10, sleep: noSleep, now: () => '2026-10-29T00:00:00Z' });
+  assert.equal(r.status, 'success');
+  assert.deepEqual(listDeliveries(db, { from: '2026-06-01', to: '2026-06-30' }).map((x) => x.prdctSno), ['1']);
+  assert.match(lastRunByKind(db).dlvr_backfill?.note ?? '', /목록 밖 1행 제외/);
+  assert.equal(listMarket(db, { from: '2026-06-01', to: '2026-06-30' }).length, 2); // 시장 데이터에는 그대로 들어간다
+});
+
 test('백필: 끝까지 성공하면 저장하고 dlvr_backfill 실행 기록을 남긴다', async () => {
   const db = setup();
   const client = fakeClient([page([item()])]);
@@ -171,6 +182,7 @@ test('백필: 끝까지 성공하면 저장하고 dlvr_backfill 실행 기록을
   // 시장 전체도 같은 수집에서 함께 저장하고 실행 기록 메모에 남긴다.
   assert.equal(listMarket(db, { from: '2026-06-01', to: '2026-06-30' }).length, 1);
   assert.match(lastRunByKind(db).dlvr_backfill?.note ?? '', /시장 전체 1행/);
+  assert.doesNotMatch(lastRunByKind(db).dlvr_backfill?.note ?? '', /목록 밖/); // 제외된 행이 없으면 말하지 않는다
   const run = lastRunByKind(db).dlvr_backfill!;
   assert.deepEqual([run.status, run.fetched, run.matched, run.calls, run.rangeFrom, run.rangeTo], ['success', 1, 1, 1, '2026-06-01', '2026-06-30']);
 });

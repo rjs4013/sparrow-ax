@@ -144,10 +144,10 @@ function pagesBar(active: Page | null, linkFor: (p: Page) => string): string {
   return `${links}<a class="${active === null ? 'on' : ''}" href="/admin">관리</a>`;
 }
 
-function idChips(hasId: boolean, verified: boolean, idConflict: boolean): string {
+function idChips(hasId: boolean, idConflict: boolean): string {
   return [
-    // 식별번호가 비어 있으면 목록 안팎을 판정할 수 없다.
-    !hasId ? '<span class="chip warn">제품 정보 없음</span>' : verified ? '<span class="chip ok">확인 대상</span>' : '<span class="chip warn">목록 밖</span>',
+    // 식별번호가 비어 있으면 목록 안팎을 판정할 수 없다. (목록 밖 행은 저장하지 않으므로 확인 대상 · 목록 밖 태그는 없다.)
+    ...(!hasId ? ['<span class="chip warn">제품 정보 없음</span>'] : []),
     ...(idConflict ? ['<span class="chip warn">대조 필요</span>'] : []),
   ].join('');
 }
@@ -208,7 +208,7 @@ function deliveriesBody(rows: DeliveryRow[], labels: Map<string, string>): strin
           // 변경 차수에서 수량이 0이 되면 취소다(실측: 변경 1차에서 수량 0 · 금액 0 · 증감 음수).
           const flags = `${r.finalYn ? '' : '<span class="chip warn">최종 아님</span>'}${r.chgOrd > 0 ? `<span class="chip">변경 ${r.chgOrd}차</span>` : ''}${r.chgOrd > 0 && r.qty === 0 ? '<span class="chip warn">취소(수량 0)</span>' : ''}`;
           const resale = isResale(r, label(r)) ? `<div class="muted">판매: ${esc(r.companyName)}</div>` : '';
-          const product = `${idChips(r.productId !== '', r.verified, r.idConflict)}<div class="muted">${esc(r.productId)}${r.productName ? ` ${esc(r.productName)}` : ''}</div>${resale}${flags}`;
+          const product = `${idChips(r.productId !== '', r.idConflict)}<div class="muted">${esc(r.productId)}${r.productName ? ` ${esc(r.productName)}` : ''}</div>${resale}${flags}`;
           const head = i === 0
             ? `<td${span}>${esc(first.receivedDate)}</td><td${span}>${esc(makerName(first, label(first)))}</td><td${span}>${esc(first.demanderName)}<div class="muted">${esc(first.demanderKind)}${first.demanderCode ? ` · ${esc(first.demanderCode)}` : ''}</div></td>`
             : '';

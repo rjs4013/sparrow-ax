@@ -186,6 +186,12 @@ export const migrations: Migration[] = [
       CREATE INDEX market_deliveries_received_date ON market_deliveries (received_date);
     `,
   },
+  {
+    id: '0008_drop_unlisted_deliveries',
+    // 식별번호가 있는데 업체의 확인 대상 목록 밖인 납품요구 행은 필요 없는 데이터라 지운다(사람 결정, 2026-12-15). 식별번호가 비어 있는 행은 남긴다.
+    // 수집도 이제 이런 행을 저장하지 않는다. 되돌리려면 지우기 전 DB 백업이 필요하다.
+    sql: `DELETE FROM delivery_requests WHERE verified = 0 AND product_id <> '';`,
+  },
 ];
 
 export function openDb(path: string): DatabaseSync {

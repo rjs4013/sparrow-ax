@@ -213,7 +213,7 @@ test('납품요구 화면: 재판매 건은 제조사 이름을 업체로 보이
   assert.doesNotMatch(direct, /판매:/);
 });
 
-test('납품요구 화면: 확인 대상 · 목록 밖 · 대조 필요 · 최종 아님 · 변경 차수 표시', async () => {
+test('납품요구 화면: 대조 필요 · 최종 아님 · 변경 차수 표시만 남고 확인 대상 · 목록 밖 태그는 없다', async () => {
   const { get } = setupD([
     dRow({ dlvrReqNo: 'V', verified: true }),
     dRow({ dlvrReqNo: 'X', verified: true, idConflict: true }),
@@ -223,9 +223,8 @@ test('납품요구 화면: 확인 대상 · 목록 밖 · 대조 필요 · 최�
     dRow({ dlvrReqNo: 'E', productId: '', productName: '' }),
   ]);
   const body = (await get('/deliveries')).body;
-  assert.match(body, /확인 대상/);
+  assert.doesNotMatch(body, /확인 대상|목록 밖/); // 목록 밖 행은 저장하지 않아 구분 태그가 필요 없다(사람 결정, 2026-12-15)
   assert.match(body, /대조 필요/);
-  assert.match(body, /목록 밖/);
   assert.match(body, /최종 아님/);
   assert.match(body, /변경 2차/);
   assert.match(body, /취소\(수량 0\)/);
