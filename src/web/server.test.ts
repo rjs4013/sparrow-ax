@@ -352,7 +352,7 @@ const marketRows = (): MarketRow[] => [
   mRow({ dlvrReqNo: 'O1', receivedDate: '2026-10-10', amount: 200_000_000 }),
 ];
 
-test('시장 통계 화면: AST 도구 시장 · 스패로우 금액과 점유율 · 순위를 요약 카드로 보여 준다', async () => {
+test('시장 통계 화면: AST 도구 시장 · 스패로우 금액 · 스패로우 시장 점유율을 요약 카드 세 장으로 보여 준다', async () => {
   const { get } = setupM(marketRows());
   const res = await get('/market?view=month&date=2026-12-14');
   assert.equal(res.statusCode, 200);
@@ -361,7 +361,10 @@ test('시장 통계 화면: AST 도구 시장 · 스패로우 금액과 점유�
   const body = res.body;
   assert.match(body, /2026-12-01 ~ 2026-12-31/);
   assert.match(body, /<div class="stat-title">AST 도구 시장<\/div>/); // 카드 이름(상단 요약이 아니라)
-  assert.equal((body.match(/class="card stat/g) ?? []).length, 3); // 시장 · 스패로우 · 스패로우 순위
+  assert.equal((body.match(/class="card stat/g) ?? []).length, 3); // 시장 · 스패로우 · 스패로우 시장 점유율
+  // 마지막 카드는 순위가 아니라 시장 점유율이다(사람 결정, 2026-12-15).
+  assert.match(body, /<div class="stat-title">스패로우 시장 점유율<\/div><div class="stat-value">66\.7%<\/div>/);
+  assert.doesNotMatch(body, /시장 순위|금액 순위|\d위</);
   // 군더더기 문구는 없다: 직전 대비 · 우리 · (확인 대상 제품) · 경쟁사 합 카드
   assert.doesNotMatch(body, /직전 대비|우리|\(확인 대상 제품\)|경쟁사 \d+곳 합/);
   assert.match(body, /9\.0억원/); // 6억 + 3억 (안랩 7억은 확인 대상 제품이 아니라 제외)

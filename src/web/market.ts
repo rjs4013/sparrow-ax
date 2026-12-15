@@ -30,7 +30,7 @@ const shareCell = (share: number, max: number): string =>
 
 const empty = (text: string): string => `<div class="empty muted">${esc(text)}</div>`;
 
-function kpis(input: MarketInput, ourLabel: string, ourRank: number | null): string {
+function kpis(input: MarketInput, ourLabel: string): string {
   const total = marketTotals(input.rows);
   const ours = compareCompanies(input.companies, input.rows).find((c) => c.id === input.ourId);
   const card = (title: string, value: string, sub: string, cls = ''): string =>
@@ -38,7 +38,7 @@ function kpis(input: MarketInput, ourLabel: string, ourRank: number | null): str
   return `<div class="grid stats">
 ${card('AST 도구 시장', esc(brief(total.amount)), `납품요구 ${won(total.requests)}건`)}
 ${card(ourLabel, esc(brief(ours?.amount ?? 0)), `점유율 ${(ours?.share ?? 0).toFixed(1)}%`, ' ours')}
-${card(`${ourLabel} 시장 순위`, ourRank === null ? '-' : `${ourRank}위`, '제조사 기준 금액 순위')}
+${card(`${ourLabel} 시장 점유율`, `${(ours?.share ?? 0).toFixed(1)}%`, 'AST 도구 시장 금액 기준')}
 </div>`;
 }
 
@@ -89,8 +89,5 @@ export function marketBody(input: MarketInput): { summary: string; body: string 
   if (input.rows.length === 0 && input.months.every((m) => m.rows.length === 0)) {
     return { summary, body: empty('수집된 시장 데이터가 없습니다. 납품요구를 수집하면 채워집니다.') };
   }
-  const stats = ranking(input.rows, input.companies, Number.MAX_SAFE_INTEGER, input.ourId).rows;
-  const ourIndex = stats.findIndex((s) => s.ours);
-  const ourRank = ourIndex >= 0 && (stats[ourIndex]?.amount ?? 0) > 0 ? ourIndex + 1 : null;
-  return { summary, body: `${kpis(input, ourLabel, ourRank)}\n${comparison(input)}\n${rankingCard(input)}\n${topCards(input, ourLabel)}\n${monthly(input, ourLabel)}` };
+  return { summary, body: `${kpis(input, ourLabel)}\n${comparison(input)}\n${rankingCard(input)}\n${topCards(input, ourLabel)}\n${monthly(input, ourLabel)}` };
 }
