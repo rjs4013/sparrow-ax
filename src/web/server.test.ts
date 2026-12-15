@@ -129,6 +129,17 @@ test('납품요구 화면: 접수일자 기준으로 수요기관 · 물품 · �
   assert.equal(((res.body.match(/<thead>[\s\S]*?<\/thead>/) as RegExpMatchArray)[0].match(/<th[ >]/g) ?? []).length, 7);
 });
 
+test('모든 화면의 본문 폭이 같게 넓고(탭을 옮겨도 폭이 변하지 않는다), 납품요구의 접수일자 · 업체 · 수요기관 칸은 줄바꿈 없이 한 줄로 나온다', async () => {
+  const { get } = setupD([dRow({ receivedDate: '2026-06-15' })]);
+  for (const url of ['/deliveries', '/market', '/bids', '/admin']) {
+    const body = (await get(`${url}${url === '/admin' ? '' : '?view=month&date=2026-06-15'}`)).body;
+    assert.match(body, /main\{max-width:1800px;/, url); // 화면마다 폭이 다르면 탭을 바꿀 때 표가 작아졌다 커진다
+    assert.match(body, /<main>/, url);
+  }
+  const page = (await get('/deliveries?view=month&date=2026-06-15')).body;
+  assert.match(page, /tbody\.grp td\[rowspan\]\{white-space:nowrap\}/); // 왼쪽 세 칸은 줄바꿈 없음
+});
+
 test('납품요구 화면: 일 · 주 · 업체로 거르고 건수 · 수요기관 수 · 금액 합계를 보여 준다', async () => {
   const { get } = setupD([
     dRow({ dlvrReqNo: 'A', receivedDate: '2026-06-15', amount: 100, demanderCode: '111', demanderName: '가 기관' }),
