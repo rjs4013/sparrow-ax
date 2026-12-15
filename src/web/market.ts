@@ -12,6 +12,8 @@ export interface MarketInput {
   todayMonth: string;
   // 월별 추이 카드의 제목(최근 6개월 또는 연 단위의 "N년 월별 추이"). months는 최신 달부터 주어진다.
   trendTitle: string;
+  // 시장 이름: 통합 탭은 "AST 도구", 제품군 탭은 "SAST" · "DAST" · "SCA". 카드 제목과 요약에 "○○ 시장"으로 쓴다.
+  marketName: string;
 }
 
 const RANK_TOP = 10;
@@ -36,9 +38,9 @@ function kpis(input: MarketInput, ourLabel: string): string {
   const card = (title: string, value: string, sub: string, cls = ''): string =>
     `<div class="card stat${cls}"><div class="stat-title">${esc(title)}</div><div class="stat-value">${value}</div>${sub === '' ? '' : `<div class="stat-sub">${sub}</div>`}</div>`;
   return `<div class="grid stats">
-${card('AST 도구 시장', esc(brief(total.amount)), '')}
+${card(`${input.marketName} 시장`, esc(brief(total.amount)), '')}
 ${card(ourLabel, esc(brief(ours?.amount ?? 0)), `납품요구 ${won(ours?.requests ?? 0)}건`, ' ours')}
-${card(`${ourLabel} 시장 점유율`, `${(ours?.share ?? 0).toFixed(1)}%`, 'AST 도구 시장 금액 기준')}
+${card(`${ourLabel} 시장 점유율`, `${(ours?.share ?? 0).toFixed(1)}%`, `${input.marketName} 시장 금액 기준`)}
 </div>`;
 }
 
@@ -85,7 +87,7 @@ function monthly(input: MarketInput, ourLabel: string): string {
 export function marketBody(input: MarketInput): { summary: string; body: string } {
   const total = marketTotals(input.rows);
   const ourLabel = input.companies.find((c) => c.id === input.ourId)?.label ?? '';
-  const summary = `AST 도구 시장 ${brief(total.amount)} · 납품요구 ${won(total.requests)}건`;
+  const summary = `${input.marketName} 시장 ${brief(total.amount)} · 납품요구 ${won(total.requests)}건`;
   if (input.rows.length === 0 && input.months.every((m) => m.rows.length === 0)) {
     return { summary, body: empty('수집된 시장 데이터가 없습니다. 납품요구를 수집하면 채워집니다.') };
   }

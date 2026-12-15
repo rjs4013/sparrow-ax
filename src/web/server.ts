@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import Fastify from 'fastify';
 import type { DatabaseSync } from 'node:sqlite';
+import { deliveriesByGroup, GROUP_TABS, loadGroupConfig, marketByGroup, parseGroupKey, type GroupConfig, type GroupKey } from '../dashboard/groups.ts';
 import { trendBuckets } from '../dashboard/stats.ts';
 import { firstAwardDate, listAwards, type AwardView } from '../db/awards.ts';
 import { firstNoticeDate, listBids, type BidRow } from '../db/bids.ts';
@@ -23,6 +24,8 @@ export interface ServerOptions {
   today?: () => string;
   // 입찰공고 화면의 키워드 선택지(설정의 필터 키워드).
   keywords?: string[];
+  // 제품군(SAST · DAST · SCA) 분류표. 없으면 config/product-groups.json을 읽는다.
+  groups?: GroupConfig;
 }
 
 // 연 단위는 시장 통계 화면에만 있다.
@@ -55,6 +58,9 @@ h1{display:flex;align-items:center;gap:10px;font-size:20px;font-weight:700;lette
 .tabs.row{gap:0}.tabs a{padding:5px 14px;border:1px solid var(--line);margin-left:-1px;color:var(--fg);text-decoration:none;background:var(--card)}
 .tabs a:first-child{margin-left:0;border-radius:8px 0 0 8px}.tabs a:last-child{border-radius:0 8px 8px 0}.tabs a.on{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600}
 .nav a,.dl{padding:5px 12px;border:1px solid var(--line);border-radius:8px;color:var(--fg);text-decoration:none;background:var(--card)}.nav a:hover,.dl:hover{border-color:var(--accent);color:var(--accent)}
+.groups{gap:6px;margin:0 0 14px}.groups a{padding:6px 16px;border:1px solid var(--line);border-radius:999px;color:var(--fg);background:var(--card);text-decoration:none;font-weight:600}.groups a:hover{border-color:var(--accent);color:var(--accent)}.groups a.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.period{display:flex;flex-wrap:wrap;align-items:center;gap:6px 28px}.period-title{font-size:30px;font-weight:800;letter-spacing:-.03em;line-height:1.2}.period-sub{margin-left:12px;font-size:18px;font-weight:600;color:var(--muted);letter-spacing:-.01em}
+.months{gap:4px;margin-left:auto}.months a,.months b{min-width:44px;text-align:center;padding:5px 8px;border:1px solid var(--line);border-radius:8px;color:var(--fg);background:var(--card);text-decoration:none;font-weight:600}.months a:hover{border-color:var(--accent);color:var(--accent)}.months a.future{color:var(--muted);font-weight:500}.months b.on{background:var(--accent);border-color:var(--accent);color:#fff}.months a.year{font-weight:500;color:var(--muted)}
 .pager{gap:4px;margin-top:14px}.pager a,.pager b{padding:4px 11px;border:1px solid var(--line);border-radius:8px;text-decoration:none;color:var(--fg);background:var(--card)}.pager a:hover{border-color:var(--accent);color:var(--accent)}.pager b{background:var(--accent);border-color:var(--accent);color:#fff}
 select,button{font:inherit;padding:5px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg)}
 button{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;cursor:pointer}button:hover{filter:brightness(1.08)}
@@ -167,14 +173,60 @@ interface Shell {
   bare?: boolean;
   // 기간 탭 목록(기본 일/주/월, 시장 통계는 연 단위까지).
   views?: { view: ViewKey; label: string }[];
+  // 제품군 탭(납품요구 · 시장 통계 화면). 없으면 제품군 탭이 없는 화면이다.
+  group?: GroupKey;
+  // 오늘이 속한 달(YYYY-MM). 이 달 뒤의 달 칸을 흐리게 한다.
+  todayMonth?: string;
+}
+
+const WEEKDAY = ['일', '월', '화', '수', '목', '금', '토'];
+
+// 지금 보는 기간을 큰 제목으로: "2026년 12월" + (일: "15일 (화)", 주: "14일 ~ 20일 주"). 연 보기는 "2026년"만.
+// 같은 제목 안에서 기준 달(강조할 달 칸)도 정한다: 일은 그 날이 속한 달, 주 · 월은 기간 시작이 속한 달, 연은 없음.
+function periodHeader(view: ViewKey, date: string, range: { from: string; to: string }): { title: string; year: string; month: string | null } {
+  const [y = '', m = ''] = range.from.split('-');
+  if (view === 'year') return { title: `<div class="period-title">${y}년</div>`, year: y, month: null };
+  const [dy = '', dm = ''] = date.split('-');
+  const dayNo = (iso: string): string => String(Number(iso.slice(8, 10)));
+  const monthNo = (iso: string): string => String(Number(iso.slice(5, 7)));
+  let sub = '';
+  if (view === 'day') sub = `${dayNo(date)}일 (${WEEKDAY[new Date(`${date}T00:00:00Z`).getUTCDay()]})`;
+  else if (view === 'week') sub = `${dayNo(range.from)}일 ~ ${range.to.slice(0, 7) === range.from.slice(0, 7) ? '' : `${monthNo(range.to)}월 `}${dayNo(range.to)}일 주`;
+  const [py, pm] = view === 'day' ? [dy, dm] : [y, m];
+  return { title: `<div class="period-title">${py}년 ${Number(pm)}월${sub === '' ? '' : `<span class="period-sub">${sub}</span>`}</div>`, year: py, month: pm };
 }
 
 // 납품요구 · 입찰공고 두 화면의 공통 뼈대: 화면 이동 탭, 기간 선택, 조회 조건(수집 상태는 관리 화면에만 있다).
 function shell(s: Shell): string {
   const { page, view, date, company } = s;
-  const extra = s.extra ?? {};
-  // 상단 탭: 연 단위가 없는 다른 화면으로는 월 보기로 바꿔 보낸다.
-  const pages = pagesBar(page, (p) => href(p, view === 'year' && p !== 'market' ? 'month' : view, date, company));
+  // 제품군 선택은 기간 이동 · 단위 탭 · 화면 이동 · 월 선택 링크에 따라간다(통합이면 싣지 않는다).
+  const groupExtra: Record<string, string> = s.group === undefined || s.group === 'all' ? {} : { group: s.group };
+  const extra = { ...(s.extra ?? {}), ...groupExtra };
+  // 상단 탭: 연 단위가 없는 다른 화면으로는 월 보기로 바꿔 보낸다. 제품군 탭이 있는 화면끼리는 선택한 제품군을 유지한다.
+  const pages = pagesBar(page, (p) => href(p, view === 'year' && p !== 'market' ? 'month' : view, date, company, p === 'bids' ? {} : groupExtra));
+  const groupTabs = s.group === undefined ? '' : `<nav class="groups row" aria-label="제품군">${GROUP_TABS.map((t) => {
+    const link = esc(href(page, view, date, company, { ...(s.extra ?? {}), ...(t.key === 'all' ? {} : { group: t.key }) }));
+    return t.key === s.group ? `<a class="on" aria-current="page" href="${link}">${t.label}</a>` : `<a href="${link}">${t.label}</a>`;
+  }).join('')}</nav>`;
+  const head = periodHeader(view, date, s.range);
+  const todayMonth = s.todayMonth ?? '';
+  const monthChips = Array.from({ length: 12 }, (_, i) => {
+    const mm = String(i + 1).padStart(2, '0');
+    const label = `${i + 1}월`;
+    if (head.month === mm) return `<b class="on" aria-current="date">${label}</b>`;
+    const future = todayMonth !== '' && `${head.year}-${mm}` > todayMonth ? ' class="future"' : '';
+    return `<a${future} href="${esc(href(page, 'month', `${head.year}-${mm}-01`, company, extra))}">${label}</a>`;
+  }).join('');
+  const yearLink = (delta: -1 | 1): string => {
+    const y = String(Number(head.year) + delta).padStart(4, '0');
+    return esc(view === 'year' ? href(page, 'year', `${y}-01-01`, company, extra) : href(page, 'month', `${y}-${head.month ?? '01'}-01`, company, extra));
+  };
+  const prevYear = `<a class="year" aria-label="${Number(head.year) - 1}년으로" href="${yearLink(-1)}">‹ ${Number(head.year) - 1}</a>`;
+  const nextYear = `<a class="year" aria-label="${Number(head.year) + 1}년으로" href="${yearLink(1)}">${Number(head.year) + 1} ›</a>`;
+  // 선택 칸은 월 · 년 보기에만 있다: 월 보기는 1~12월, 년 보기는 "‹ 2025  2026  2027 ›". 일 · 주 보기는 제목만.
+  const picker = view === 'month' ? `<nav class="months row" aria-label="월 선택">${prevYear}${monthChips}${nextYear}</nav>`
+    : view === 'year' ? `<nav class="months row" aria-label="연 선택">${prevYear}<b class="on" aria-current="date">${head.year}</b>${nextYear}</nav>` : '';
+  const period = `<div class="card period">${head.title}<span class="muted">${esc(s.range.from)} ~ ${esc(s.range.to)}</span>${picker}</div>`;
   const tabs = (s.views ?? VIEWS).map((v) => `<a class="${v.view === view ? 'on' : ''}" href="${esc(href(page, v.view, date, company, extra))}">${v.label}</a>`).join('');
   const exportHref = `/export.xlsx?date=${date}${company === '' ? '' : `&company=${encodeURIComponent(company)}`}`;
   const options = [{ id: '', label: '전체 업체' }, ...s.companies]
@@ -183,12 +235,14 @@ function shell(s: Shell): string {
 <title>경쟁사 모니터링 · ${esc(s.title)}</title><style>${CSS}</style></head><body><main>
 ${HEADER}
 <div class="pages row">${pages}</div>
-<div class="card"><form method="get" action="${PATH[page]}" class="row"><input type="hidden" name="view" value="${view}"><input type="hidden" name="date" value="${esc(date)}">
+${groupTabs}
+${period}
+<div class="card"><form method="get" action="${PATH[page]}" class="row"><input type="hidden" name="view" value="${view}"><input type="hidden" name="date" value="${esc(date)}">${s.group === undefined || s.group === 'all' ? '' : `<input type="hidden" name="group" value="${s.group}">`}
 <span class="tabs row">${tabs}</span>
 <span class="nav row"><a href="${esc(href(page, view, shiftOf(view, date, -1), company, extra))}">← 이전</a><a href="${esc(href(page, view, shiftOf(view, date, 1), company, extra))}">다음 →</a></span>
 ${s.controls ?? `<select name="company" aria-label="업체">${options}</select>`}${s.controls === '' ? '' : '<button type="submit">조회</button>'}
 ${s.controls !== undefined ? '' : `<a class="dl" href="${esc(exportHref)}" title="고른 날짜가 속한 달 전체를 엑셀로 내려받습니다">엑셀 내보내기</a>`}
-<span class="grow"></span><b>${esc(s.range.from)} ~ ${esc(s.range.to)}</b><span class="muted">${esc(s.summary)}</span></form></div>
+<span class="grow"></span><span class="muted">${esc(s.summary)}</span></form></div>
 ${s.before ?? ''}
 ${s.bare ? s.body : `<div class="card">${s.body}</div>`}
 ${s.after ?? ''}
@@ -198,7 +252,7 @@ ${s.after ?? ''}
 
 // 같은 접수일자 · 업체 · 수요기관의 물품(User · Server처럼 나뉜 품목)은 한 묶음으로 보인다(묶는 기준은 groupDeliveries).
 // 접수일자 · 업체(제조사) · 수요기관 칸은 묶음에 한 번만 나오고(rowspan), 물품 · 수량 · 단가 · 금액은 물품마다 따로 나오고, 묶음(건) 아래에 합계 행이 하나 붙는다(총 금액만, 단가 합계는 없다; 사람 결정 2026-12-15). 재판매면 판매 업체와 변경 · 취소 표시는 제품 칸에 붙는다(계약방식 · 납품요구번호 열은 사람 결정으로 뺐다).
-function deliveriesBody(groups: DeliveryRow[][], labels: Map<string, string>): string {
+function deliveriesBody(groups: (DeliveryRow & { sharePct?: number | null })[][], labels: Map<string, string>): string {
   if (groups.length === 0) return '<div class="empty muted">해당 기간에 수집된 납품요구가 없습니다.</div>';
   const body = groups
     .map((group) => {
@@ -212,7 +266,8 @@ function deliveriesBody(groups: DeliveryRow[][], labels: Map<string, string>): s
           // 변경 차수에서 수량이 0이 되면 취소다(실측: 변경 1차에서 수량 0 · 금액 0 · 증감 음수).
           const flags = `${r.finalYn ? '' : '<span class="chip warn">최종 아님</span>'}${r.chgOrd > 0 ? `<span class="chip">변경 ${r.chgOrd}차</span>` : ''}${r.chgOrd > 0 && r.qty === 0 ? '<span class="chip warn">취소(수량 0)</span>' : ''}`;
           const resale = isResale(r, label(r)) ? `<div class="muted">판매: ${esc(r.companyName)}</div>` : '';
-          const product = `${idChips(r.productId !== '', r.idConflict)}<div class="muted">${esc(r.productId)}${r.productName ? ` ${esc(r.productName)}` : ''}</div>${resale}${flags}`;
+          const share = r.sharePct == null ? '' : `<span class="chip">통합 분석권한 ${r.sharePct}% 배분</span>`;
+          const product = `${idChips(r.productId !== '', r.idConflict)}<div class="muted">${esc(r.productId)}${r.productName ? ` ${esc(r.productName)}` : ''}</div>${resale}${share}${flags}`;
           const head = i === 0
             ? `<td${span}>${esc(first.receivedDate)}</td><td${span}>${esc(makerName(first, label(first)))}</td><td${span}>${esc(first.demanderName)}<div class="muted">${esc(first.demanderKind)}${first.demanderCode ? ` · ${esc(first.demanderCode)}` : ''}</div></td>`
             : '';
@@ -270,6 +325,10 @@ export function buildServer(opts: ServerOptions = {}) {
   if (db) {
     const companies = opts.companies ?? [];
     const today = opts.today ?? todayKst;
+    const groupConfig = opts.groups ?? loadGroupConfig();
+    const BAD_GROUP = '잘못된 제품군입니다 (group: sast|dast|sca, 통합은 group을 쓰지 않습니다)';
+    // 주소의 group 값. 통합(없음)은 'all', 모르는 값이나 all 명시는 null(400).
+    const readGroup = (q: Record<string, string | undefined>): GroupKey | null => (q['group'] === 'all' ? null : parseGroupKey(q['group']));
     const CSP = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'";
 
     const BAD = '잘못된 조회 조건입니다 (view: day|week|month, date: YYYY-MM-DD, company: 목록의 id)';
@@ -383,10 +442,17 @@ export function buildServer(opts: ServerOptions = {}) {
       const cond = base === null ? null : { ...base, view: (isYear ? 'year' : base.view) as ViewKey };
       const ourId = companies.some((c) => c.id === OUR_COMPANY_ID) ? OUR_COMPANY_ID : (companies[0]?.id ?? '');
       if (!cond) return reply.code(400).type('text/plain; charset=utf-8').send(BAD);
+      const group = readGroup(q);
+      if (group === null) return reply.code(400).type('text/plain; charset=utf-8').send(BAD_GROUP);
+      const tab = GROUP_TABS.find((t) => t.key === group);
       const { view, date } = cond;
       const range = rangeOf(view, date);
-      // 시장은 확인 대상 제품만이다(보안 소프트웨어 분류 전체가 아니다).
-      const load = (r: { from: string; to: string }) => confirmedOnly(listMarket(db, r), companies);
+      // 시장은 확인 대상 제품만이다(보안 소프트웨어 분류 전체가 아니다). 제품군 탭이면 그 제품군 실적으로만 계산한다.
+      const companyOf = new Map(companies.map((c) => [c.label, c.id]));
+      const load = (r: { from: string; to: string }) => {
+        const confirmed = confirmedOnly(listMarket(db, r), companies);
+        return tab?.group ? marketByGroup(groupConfig, companyOf, confirmed, tab.group) : confirmed;
+      };
       const rows = load(range);
       // 월별 추이는 최신 달부터: 연 단위는 그 해의 달(오늘이 속한 달까지), 그 밖에는 고른 날짜가 속한 달까지 최근 6개월.
       const todayMonth = today().slice(0, 7);
@@ -406,9 +472,9 @@ export function buildServer(opts: ServerOptions = {}) {
           months.push({ month: r.from.slice(0, 7), rows: load(r) });
         }
       }
-      const { summary, body } = marketBody({ rows, months, companies, ourId, todayMonth, trendTitle });
+      const { summary, body } = marketBody({ rows, months, companies, ourId, todayMonth, trendTitle, marketName: tab?.group ?? 'AST 도구' });
       const html = shell({
-        page: 'market', view, date, company: '', companies: [], range, title: '시장 통계', summary, body, bare: true, views: MARKET_VIEWS, controls: '',
+        page: 'market', view, date, company: '', companies: [], range, title: '시장 통계', summary, body, bare: true, views: MARKET_VIEWS, controls: '', group, todayMonth,
         note: '시장은 나라장터쇼핑몰 납품요구 중 보안 소프트웨어 분류(43233205)에서 모니터링 업체의 확인 대상 제품만 모은 것이며(분류 전체가 아닙니다), 직접 계약 · 입찰은 포함하지 않습니다. 제조사는 규격명의 둘째 항목이며 금액은 변경 차수를 반영한 값(취소는 0)입니다. 기간은 최초 접수일자 기준입니다.',
       });
       return reply
@@ -427,21 +493,29 @@ export function buildServer(opts: ServerOptions = {}) {
     app.get(PATH[page], async (req, reply) => {
       const cond = parseConditions(req.query as Record<string, string | undefined>);
       if (!cond) return reply.code(400).type('text/plain; charset=utf-8').send(BAD);
+      const query = req.query as Record<string, string | undefined>;
+      const group = readGroup(query);
+      if (group === null) return reply.code(400).type('text/plain; charset=utf-8').send(BAD_GROUP);
+      const tab = GROUP_TABS.find((t) => t.key === group);
       const { view, date, company } = cond;
       const range = periodRange(view, date);
       const filter = { ...range, ...(company === '' ? {} : { companyId: company }) };
-      const base = { page, view, date, company, companies, range };
+      const base = { page, view, date, company, companies, range, group, todayMonth: today().slice(0, 7) };
 
-      const rows = listDeliveries(db, filter);
+      // 제품군 탭이면 건(묶음)마다 그 제품군 실적으로 다시 계산한 행만 보인다. 통합 탭은 전부 그대로.
+      const grouped = groupDeliveries(listDeliveries(db, filter));
+      const shown = tab?.group ? deliveriesByGroup(groupConfig, grouped, tab.group) : grouped;
+      const rows = shown.flat();
       const total = rows.reduce((sum, r) => sum + (r.amount ?? 0), 0);
       const requests = new Set(rows.map((r) => r.dlvrReqNo)).size;
       const demanders = new Set(rows.map((r) => r.demanderCode || r.demanderName)).size;
       // 한 쪽에 건(묶음) 20개씩. 요약은 쪽과 상관없이 전체 기준이다.
-      const paged = paginate(groupDeliveries(rows), (req.query as Record<string, string | undefined>)['page']);
-      const pager = pagerHtml(paged, (n) => href(page, view, date, company, { page: n === 1 ? '' : String(n) }), '건');
+      const paged = paginate(shown, query['page']);
+      const groupLink: Record<string, string> = group === 'all' ? {} : { group };
+      const pager = pagerHtml(paged, (n) => href(page, view, date, company, { ...groupLink, page: n === 1 ? '' : String(n) }), '건');
       const html = shell({
         ...base, title: '납품요구', summary: `${rows.length}행 · 납품요구 ${requests}건 · 수요기관 ${demanders}곳 · 합계 ${won(total)}원`, body: `${deliveriesBody(paged.items, new Map(companies.map((c) => [c.id, c.label])))}${pager}`,
-        note: '납품요구 접수일자 기준이며 한 행이 물품 하나입니다(같은 접수일자 · 업체 · 수요기관의 물품은 한 묶음으로 묶어 보여 주고, 수량 · 단가 · 금액은 물품마다 따로 나오고 묶음 아래에 합계 금액 행이 붙습니다). 변경 차수가 있는 납품요구는 최초 접수일자 기간에 최신 차수의 수량 · 금액으로 보여 줍니다(취소는 수량 0). 나라장터쇼핑몰의 납품요구 정보입니다.',
+        note: '납품요구 접수일자 기준이며 한 행이 물품 하나입니다(같은 접수일자 · 업체 · 수요기관의 물품은 한 묶음으로 묶어 보여 주고, 수량 · 단가 · 금액은 물품마다 따로 나오고 묶음 아래에 합계 금액 행이 붙습니다). 변경 차수가 있는 납품요구는 최초 접수일자 기간에 최신 차수의 수량 · 금액으로 보여 줍니다(취소는 수량 0). 나라장터쇼핑몰의 납품요구 정보입니다.' + (tab?.group ? ` ${tab.label} 탭은 한 건에서 산 제품 중 ${tab.label}에 들어가는 것만 보여 줍니다: 플랫폼 · 사용자 계정 · CI/CD는 건에 ${tab.label} 전용 제품이 있을 때 전액, 통합 분석권한은 SAST 20% · DAST 35% · SCA 45%로 배분한 금액입니다(config/product-groups.json). 공통 구성요소는 건에서 산 제품군마다 들어가므로 제품군 금액을 더하면 AST도구통합보다 클 수 있습니다. 엑셀 내보내기는 제품군과 관계없이 전체입니다.` : ''),
       });
       return reply
         .type('text/html; charset=utf-8')

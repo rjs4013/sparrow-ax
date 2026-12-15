@@ -1003,3 +1003,203 @@ test('대시보드: 건수 기준(차수 행) · 키워드 중복 계산 안내�
   const none = (await setupB().get('/bids')).body;
   assert.match(none, /낙찰정보 수집 기록이 없습니다/);
 });
+
+// ---- 제품군(SAST · DAST · SCA) 탭 (WO-20261214-24) ----
+const SPARROW_IDS = ['26181128', '26181129', '26181130', '26181132', '26181133', '26181134', '26181135', '26181140'];
+const groupCompanies = [{ id: 'sparrow', label: '스패로우', productIds: SPARROW_IDS }, { id: 'ssr', label: '에스에스알', productIds: ['25057573', '25613507'] }];
+
+const sRow = (productId: string, amount: number, over: Partial<DeliveryRow> = {}): DeliveryRow =>
+  dRow({ companyId: 'sparrow', companyName: '(주)스패로우', receivedDate: '2026-12-05', demanderCode: 'A', demanderName: 'A기관', productId, productName: `제품${productId}`, prdctSno: productId, qty: 1, unitPrice: amount, amount, ...over });
+
+// 건 A: 플랫폼 + 사용자 계정 + SAST + DAST / 건 B: DAST만 / 건 C: 통합 분석권한 2개(수량 2, 8,800만원)
+const groupDeliveryRows = (): DeliveryRow[] => [
+  sRow('26181128', 16_500_000), sRow('26181140', 13_200_000), sRow('26181130', 5_500_000), sRow('26181132', 17_600_000),
+  sRow('26181132', 17_600_000, { dlvrReqNo: 'B', demanderCode: 'B', demanderName: 'B기관' }),
+  sRow('26181128', 16_500_000, { dlvrReqNo: 'C', demanderCode: 'C', demanderName: 'C기관' }),
+  sRow('26181134', 88_000_000, { dlvrReqNo: 'C', demanderCode: 'C', demanderName: 'C기관', prdctSno: '2', qty: 2, unitPrice: 44_000_000 }),
+];
+
+function setupG(rows: DeliveryRow[], market: MarketRow[] = []) {
+  const db = openDb(':memory:');
+  migrate(db);
+  upsertDeliveries(db, rows, '2026-12-14T00:00:00Z');
+  upsertMarket(db, market, '2026-12-14T00:00:00Z');
+  const app = buildServer({ db, companies: groupCompanies, today: () => '2026-12-14' });
+  return { app, get: (url: string) => app.inject({ method: 'GET', url }) };
+}
+
+test('제품군 탭: 납품요구 · 시장 통계 화면에만 있고 현재 탭이 표시되며 입찰공고 · 관리에는 없다', async () => {
+  const { get } = setupG([]);
+  for (const url of ['/deliveries?view=month&date=2026-12-05', '/market?view=month&date=2026-12-05']) {
+    const body = (await get(url)).body;
+    const nav = (body.match(/<nav class="groups row"[\s\S]*?<\/nav>/) as RegExpMatchArray | null)?.[0] ?? '';
+    assert.match(nav, /aria-label="제품군"/, url);
+    for (const label of ['AST도구통합', 'SAST', 'DAST', 'SCA']) assert.match(nav, new RegExp(`>${label}</a>`), `${url} ${label}`);
+    assert.match(nav, /<a class="on" aria-current="page" href="[^"]*">AST도구통합<\/a>/, url); // group이 없으면 통합이 현재 탭
+    assert.doesNotMatch(nav, /group=all/, url); // 통합 주소에는 group을 싣지 않는다
+    assert.match(nav, /group=sast/, url);
+  }
+  for (const url of ['/bids', '/admin']) assert.doesNotMatch((await get(url)).body, /class="groups row"/, url);
+  const sast = (await get('/deliveries?view=month&date=2026-12-05&group=sast')).body;
+  assert.match(sast, /<a class="on" aria-current="page" href="[^"]*group=sast">SAST<\/a>/);
+});
+
+test('제품군 탭: 알 수 없는 group 값은 400 (배열로 겹쳐 와도)', async () => {
+  const { get } = setupG([]);
+  for (const bad of ['group=XAST', 'group=SAST', 'group=', 'group=sast&group=dast']) {
+    assert.equal((await get(`/deliveries?view=month&date=2026-12-05&${bad}`)).statusCode, 400, bad);
+    assert.equal((await get(`/market?view=month&date=2026-12-05&${bad}`)).statusCode, 400, bad);
+  }
+  assert.equal((await get('/deliveries?view=month&date=2026-12-05&group=all')).statusCode, 400); // all는 주소에 쓰지 않는다
+});
+
+test('납품요구 · 제품군 탭: SAST = 플랫폼 + 사용자 계정 + SAST 전용, DAST = 플랫폼 + 사용자 계정 + DAST 전용 (사진 규칙)', async () => {
+  const { get } = setupG(groupDeliveryRows());
+  const all = await get('/deliveries?view=month&date=2026-12-05');
+  assert.match(all.body, /제품26181132/); // 통합 탭: 전부 그대로
+  assert.match(all.body, /7행 · 납품요구 3건 · 수요기관 3곳/);
+
+  const sast = (await get('/deliveries?view=month&date=2026-12-05&group=sast')).body;
+  assert.match(sast, /제품26181128/);
+  assert.match(sast, /제품26181140/);
+  assert.match(sast, /제품26181130/);
+  assert.doesNotMatch(sast, /제품26181132/); // DAST 전용 제품은 SAST 탭에 없다
+  assert.doesNotMatch(sast, /B기관/); // DAST만 산 건은 SAST 탭에 없다
+  assert.match(sast, /35,200,000/); // 건 A의 SAST 실적 = 16,500,000 + 13,200,000 + 5,500,000
+  assert.match(sast, /납품요구 2건 · 수요기관 2곳 · 합계 /); // A, C
+
+  const dast = (await get('/deliveries?view=month&date=2026-12-05&group=dast')).body;
+  assert.match(dast, /제품26181132/);
+  assert.doesNotMatch(dast, /제품26181130/);
+  assert.match(dast, /47,300,000/); // 건 A의 DAST 실적 = 16,500,000 + 13,200,000 + 17,600,000
+  assert.match(dast, /B기관/);
+
+  // SCA 전용 제품이 없으니 SCA 실적은 통합 분석권한이 있는 건 C뿐이다
+  const sca = (await get('/deliveries?view=month&date=2026-12-05&group=sca')).body;
+  assert.doesNotMatch(sca, /A기관|B기관/);
+  assert.match(sca, /C기관/);
+});
+
+test('납품요구 · 제품군 탭: 통합 분석권한은 배분 비율 칩과 배분 금액 · 배분 단가로 나온다 (SAST 20 · DAST 35 · SCA 45%)', async () => {
+  const { get } = setupG(groupDeliveryRows());
+  const dast = (await get('/deliveries?view=month&date=2026-12-05&group=dast')).body;
+  assert.match(dast, /<span class="chip">통합 분석권한 35% 배분<\/span>/);
+  assert.match(dast, /30,800,000/); // 8,800만원의 35%
+  assert.match(dast, /15,400,000/); // 배분 단가 = 3,080만 ÷ 2
+  assert.doesNotMatch(dast, /88,000,000|44,000,000/); // 원래 금액은 이 탭에 보이지 않는다
+  const sca = (await get('/deliveries?view=month&date=2026-12-05&group=sca')).body;
+  assert.match(sca, /통합 분석권한 45% 배분/);
+  assert.match(sca, /39,600,000/);
+  assert.doesNotMatch((await get('/deliveries?view=month&date=2026-12-05')).body, /통합 분석권한 \d+% 배분/); // 통합 탭에는 칩이 없다
+});
+
+test('제품군 탭: 제품군 선택은 기간 이동 · 단위 탭 · 화면 이동 · 조회 양식 · 쪽 링크에 따라간다', async () => {
+  const { get } = setupG(Array.from({ length: 25 }, (_, i) => sRow('26181130', 100, { dlvrReqNo: `Q${i}`, demanderCode: `D${i}`, demanderName: `기관${i}` })));
+  const body = (await get('/deliveries?view=month&date=2026-12-05&group=sast')).body;
+  assert.match(body, /<a href="\/deliveries\?view=month&amp;date=2026-11-01&amp;group=sast">← 이전<\/a>/);
+  assert.match(body, /href="\/deliveries\?view=week&amp;date=2026-12-05&amp;group=sast">주<\/a>/);
+  assert.match(body, /href="\/market\?view=month&amp;date=2026-12-05&amp;group=sast">시장 통계<\/a>/);
+  assert.match(body, /<input type="hidden" name="group" value="sast">/);
+  assert.match(body, /<a rel="next" href="\/deliveries\?view=month&amp;date=2026-12-05&amp;group=sast&amp;page=2">다음 →<\/a>/);
+  // 통합 탭에서는 아무것도 붙지 않는다
+  const plain = (await get('/deliveries?view=month&date=2026-12-05')).body;
+  assert.doesNotMatch(plain.replace(/<nav class="groups row"[\s\S]*?<\/nav>/, ''), /group=/); // 제품군 탭 자체의 링크만 group을 싣는다
+  assert.doesNotMatch(plain, /name="group"/);
+});
+
+test('납품요구 · 제품군 탭: 엑셀 내보내기는 제품군과 상관없이 그대로다', async () => {
+  const { get } = setupG(groupDeliveryRows());
+  const body = (await get('/deliveries?view=month&date=2026-12-05&group=sast')).body;
+  assert.match(body, /href="\/export\.xlsx\?date=2026-12-05"/);
+});
+
+const gMarketRow = (over: Partial<MarketRow>): MarketRow =>
+  mRow({ receivedDate: '2026-12-05', demanderCode: 'A', demanderName: 'A기관', corpName: '판매사', ...over });
+
+// 스패로우 건 하나(플랫폼 1,650만 + SAST 550만 + DAST 1,760만) + 에스에스알 CODE-RAY(SAST) 100만 + SCAN-RAY(DAST) 50만
+const groupMarketRows = (): MarketRow[] => [
+  gMarketRow({ dlvrReqNo: 'S1', prdctSno: '1', productId: '26181128', amount: 16_500_000 }),
+  gMarketRow({ dlvrReqNo: 'S1', prdctSno: '2', productId: '26181130', amount: 5_500_000 }),
+  gMarketRow({ dlvrReqNo: 'S1', prdctSno: '3', productId: '26181132', amount: 17_600_000 }),
+  gMarketRow({ dlvrReqNo: 'X1', maker: '에스에스알', demanderCode: 'B', demanderName: 'B기관', productId: '25057573', amount: 1_000_000 }),
+  gMarketRow({ dlvrReqNo: 'X2', maker: '에스에스알', demanderCode: 'C', demanderName: 'C기관', productId: '25613507', amount: 500_000 }),
+];
+
+test('시장 통계 · 제품군 탭: 시장 · 스패로우 · 점유율이 그 제품군 실적으로만 계산된다', async () => {
+  const { get } = setupG([], groupMarketRows());
+  const all = (await get('/market?view=month&date=2026-12-05')).body;
+  assert.match(all, /<div class="stat-title">AST 도구 시장<\/div><div class="stat-value">4,110만원<\/div>/);
+
+  const sast = (await get('/market?view=month&date=2026-12-05&group=sast')).body;
+  // SAST: 스패로우 1,650만 + 550만 = 2,200만, 에스에스알 CODE-RAY 100만 → 시장 2,300만, 점유율 95.7%
+  assert.match(sast, /<div class="stat-title">SAST 시장<\/div><div class="stat-value">2,300만원<\/div>/);
+  assert.match(sast, /<div class="stat-title">스패로우<\/div><div class="stat-value">2,200만원<\/div>/);
+  assert.match(sast, /<div class="stat-title">스패로우 시장 점유율<\/div><div class="stat-value">95\.7%<\/div><div class="stat-sub">SAST 시장 금액 기준<\/div>/);
+  assert.doesNotMatch(sast, /AST 도구 시장/);
+
+  const dast = (await get('/market?view=month&date=2026-12-05&group=dast')).body;
+  // DAST: 스패로우 1,650만 + 1,760만 = 3,410만, 에스에스알 SCAN-RAY 50만 → 시장 3,460만
+  assert.match(dast, /<div class="stat-title">DAST 시장<\/div><div class="stat-value">3,460만원<\/div>/);
+  assert.match(dast, /<div class="stat-title">스패로우<\/div><div class="stat-value">3,410만원<\/div>/);
+
+  // SCA에는 스패로우 전용 제품도 경쟁사 제품도 없다 → 안내
+  const sca = (await get('/market?view=month&date=2026-12-05&group=sca')).body;
+  assert.match(sca, /수집된 시장 데이터가 없습니다/);
+});
+
+test('시장 통계 · 제품군 탭: 월별 추이와 제조사 순위도 같은 제품군 기준이고, 제품군 선택이 링크에 따라간다', async () => {
+  const { get } = setupG([], groupMarketRows());
+  const sast = (await get('/market?view=month&date=2026-12-05&group=sast')).body;
+  assert.match(sast, /<tr><td>2026-12[\s\S]*?23,000,000/); // 월별 시장 금액이 SAST 기준 2,300만
+  const rank = (sast.match(/<h2>제조사 순위<\/h2>[\s\S]*?<\/table>/) as RegExpMatchArray)[0];
+  assert.match(rank, /스패로우[\s\S]*22,000,000[\s\S]*에스에스알[\s\S]*1,000,000/);
+  assert.match(sast, /href="\/market\?view=week&amp;date=2026-12-05&amp;group=sast">주<\/a>/);
+  assert.match(sast, /<a href="\/market\?view=month&amp;date=2026-11-01&amp;group=sast">← 이전<\/a>/);
+  assert.match(sast, /href="\/deliveries\?view=month&amp;date=2026-12-05&amp;group=sast">납품요구<\/a>/);
+});
+
+// ---- 기간 표시 (WO-20261214-24) ----
+test('기간 표시: 월 보기는 큰 제목 "2026년 12월"과 1~12월 선택 칸(현재 달 강조)을 보여 준다', async () => {
+  const { get } = setupG([]);
+  const body = (await get('/deliveries?view=month&date=2026-12-05')).body;
+  assert.match(body, /<div class="period-title">2026년 12월<\/div>/);
+  assert.match(body, /2026-12-01 ~ 2026-12-31/); // 정확한 기간도 그대로 보인다
+  const months = (body.match(/<nav class="months row"[\s\S]*?<\/nav>/) as RegExpMatchArray)[0];
+  assert.equal((months.match(/>\d+월<\/(a|b)>/g) ?? []).length, 12);
+  assert.match(months, /<b class="on" aria-current="date">12월<\/b>/); // 지금 보는 달
+  assert.match(months, /<a href="\/deliveries\?view=month&amp;date=2026-11-01">11월<\/a>/);
+  assert.match(months, /aria-label="2025년으로"[^>]*href="\/deliveries\?view=month&amp;date=2025-12-01"/); // 해 이동
+  assert.match(months, /aria-label="2027년으로"[^>]*href="\/deliveries\?view=month&amp;date=2027-12-01"/);
+  // 업체 선택 · 제품군 선택이 월 이동에 따라간다
+  const withCond = (await get('/deliveries?view=month&date=2026-12-05&company=sparrow&group=dast')).body;
+  assert.match(withCond, /<a href="\/deliveries\?view=month&amp;date=2026-11-01&amp;company=sparrow&amp;group=dast">11월<\/a>/);
+});
+
+test('기간 표시: 일 · 주 보기는 큰 제목만(선택 칸 없음), 년 보기는 "‹ 2025  2026  2027 ›" 연 선택 칸', async () => {
+  const { get } = setupG([]);
+  const day = (await get('/deliveries?view=day&date=2026-12-15')).body;
+  assert.match(day, /<div class="period-title">2026년 12월<span class="period-sub">15일 \(화\)<\/span><\/div>/);
+  assert.doesNotMatch(day, /class="months row"/); // 월 선택 칸은 월 · 년 보기에만 있다
+  const week = (await get('/deliveries?view=week&date=2026-12-14')).body;
+  assert.match(week, /<div class="period-title">2026년 12월<span class="period-sub">14일 ~ 20일 주<\/span><\/div>/);
+  assert.doesNotMatch(week, /class="months row"/);
+  const year = (await get('/market?view=year&date=2026-12-14')).body;
+  assert.match(year, /<div class="period-title">2026년<\/div>/);
+  const yearNav = (year.match(/<nav class="months row"[\s\S]*?<\/nav>/) as RegExpMatchArray)[0];
+  assert.match(yearNav, /aria-label="연 선택"/);
+  assert.match(yearNav, /‹ 2025<\/a><b class="on" aria-current="date">2026<\/b><a [^>]*>2027 ›<\/a>/); // 연 보기에는 달 칸이 없고 해만 고른다
+  assert.doesNotMatch(yearNav, /\d+월/);
+  assert.match(yearNav, /href="\/market\?view=year&amp;date=2025-01-01"/);
+  // 달이 걸치는 주
+  const span = (await get('/deliveries?view=week&date=2026-12-28')).body;
+  assert.match(span, /<span class="period-sub">28일 ~ 1월 3일 주<\/span>/);
+});
+
+test('기간 표시: 오늘이 속한 달 뒤의 달 칸은 흐리게 표시된다(링크는 유지, 보고 있는 달은 그대로 강조)', async () => {
+  const { get } = setupG([]);
+  const now = ((await get('/deliveries?view=month&date=2026-12-05')).body.match(/<nav class="months row"[\s\S]*?<\/nav>/) as RegExpMatchArray)[0];
+  assert.doesNotMatch(now, /class="future"/); // 오늘(2026-12-14)이 12월이니 2026년에는 흐린 칸이 없다
+  const next = ((await get('/deliveries?view=month&date=2027-03-05')).body.match(/<nav class="months row"[\s\S]*?<\/nav>/) as RegExpMatchArray)[0];
+  assert.match(next, /<a class="future" href="[^"]*date=2027-01-01">1월<\/a>/);
+  assert.match(next, /<b class="on" aria-current="date">3월<\/b>/);
+});

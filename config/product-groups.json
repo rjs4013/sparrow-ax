@@ -1,0 +1,48 @@
+{
+  "설명": "제품군(SAST · DAST · SCA) 분류표. 납품요구 · 시장 통계의 제품군 탭이 읽는다(WO-20261214-24). 업체 id는 contract-monitoring.json과 같다. 상품 식별번호는 업체별로 따로 적으므로 다른 업체와 번호가 같아도 된다.",
+  "통합 분석권한 배분 비율(%)": "사진(Sparrow Enterprise 계약 명세 및 제품군 배분): 통합 분석권한 4,400만원 = SAST 880만원 + DAST 1,540만원 + SCA 1,980만원. 합은 100이어야 한다.",
+  "integratedShare": { "SAST": 20, "DAST": 35, "SCA": 45 },
+  "companies": {
+    "sparrow": {
+      "설명": "common = 플랫폼 · 사용자 계정 · CI/CD (그 건에서 산 제품군마다 전액), integrated = 공급망 보안 취약점 통합 분석권한 (비율로 배분), products = 제품군 전용.",
+      "common": ["26181128", "26181129", "26181135", "26181140"],
+      "integrated": ["26181134"],
+      "products": {
+        "26181130": "SAST", "26181131": "SAST", "26181132": "DAST", "26181133": "SCA", "26181136": "SCA",
+        "24484590": "SAST", "24484591": "SAST", "23585469": "SAST", "23585470": "SAST",
+        "22564613": "SAST", "22564614": "SAST", "22567280": "SAST", "22568215": "SAST",
+        "23467388": "DAST", "23467389": "DAST", "24633851": "DAST", "24633852": "DAST",
+        "24682638": "SCA", "24682639": "SCA"
+      }
+    },
+    "ssr": {
+      "설명": "CODE-RAY = SAST, SCAN-RAY = DAST.",
+      "products": {
+        "22300118": "SAST", "22300119": "SAST", "22849502": "SAST", "22849503": "SAST", "24101085": "SAST", "25057573": "SAST", "25057574": "SAST",
+        "25613507": "DAST", "25613508": "DAST"
+      }
+    },
+    "infoline": {
+      "설명": "BigLook = SAST, BigLook Fuzzer = DAST, V6.0 / Fuzzer V3.0 묶음은 두 제품군 모두. WASS(21925934, 21925935, 22849502)는 종류가 확실하지 않아 분류하지 않는다.",
+      "products": {
+        "22809616": "SAST", "22809617": "SAST", "24121890": "SAST", "24121891": "SAST", "25179893": "SAST", "25179894": "SAST",
+        "24003938": ["SAST", "DAST"]
+      }
+    },
+    "codemind": {
+      "설명": "CODEMIND = SAST. Codemind CSI(23238176)는 종류가 확실하지 않아 분류하지 않는다.",
+      "products": { "23910027": "SAST", "23910028": "SAST", "25096643": "SAST", "25096644": "SAST" }
+    },
+    "haros": {
+      "설명": "Fortify = SAST. ShellGuard(22752086)는 분류하지 않는다(AST도구통합에만 집계).",
+      "products": { "25175660": "SAST" }
+    },
+    "nilesoft": {
+      "설명": "Secuguard WSE WebSCAN = DAST. WebSCAN이 붙지 않은 Secuguard WSE(22300118, 22300119, 22849503)는 웹방화벽일 수 있어 분류하지 않는다.",
+      "products": { "22849502": "DAST", "23382721": "DAST", "23382723": "DAST" }
+    },
+    "codeone": { "설명": "AMS = DAST.", "default": "DAST" },
+    "labradorlabs": { "설명": "래브라도OSS = SCA.", "default": "SCA" },
+    "redpen": { "설명": "XSCAN Server Runtime = SCA.", "default": "SCA" }
+  }
+}
