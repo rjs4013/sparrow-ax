@@ -34,10 +34,10 @@ function kpis(input: MarketInput, ourLabel: string): string {
   const total = marketTotals(input.rows);
   const ours = compareCompanies(input.companies, input.rows).find((c) => c.id === input.ourId);
   const card = (title: string, value: string, sub: string, cls = ''): string =>
-    `<div class="card stat${cls}"><div class="stat-title">${esc(title)}</div><div class="stat-value">${value}</div><div class="stat-sub">${sub}</div></div>`;
+    `<div class="card stat${cls}"><div class="stat-title">${esc(title)}</div><div class="stat-value">${value}</div>${sub === '' ? '' : `<div class="stat-sub">${sub}</div>`}</div>`;
   return `<div class="grid stats">
 ${card('AST 도구 시장', esc(brief(total.amount)), `납품요구 ${won(total.requests)}건`)}
-${card(ourLabel, esc(brief(ours?.amount ?? 0)), `점유율 ${(ours?.share ?? 0).toFixed(1)}%`, ' ours')}
+${card(ourLabel, esc(brief(ours?.amount ?? 0)), '', ' ours')}
 ${card(`${ourLabel} 시장 점유율`, `${(ours?.share ?? 0).toFixed(1)}%`, 'AST 도구 시장 금액 기준')}
 </div>`;
 }

@@ -365,6 +365,9 @@ test('시장 통계 화면: AST 도구 시장 · 스패로우 금액 · 스패�
   // 마지막 카드는 순위가 아니라 시장 점유율이다(사람 결정, 2026-12-15).
   assert.match(body, /<div class="stat-title">스패로우 시장 점유율<\/div><div class="stat-value">66\.7%<\/div>/);
   assert.doesNotMatch(body, /시장 순위|금액 순위|\d위</);
+  // 스패로우 금액 카드에는 점유율 문구가 없다(같은 값이 세 번째 카드에 있다, 사람 결정, 2026-12-15).
+  assert.match(body, /<div class="stat-title">스패로우<\/div><div class="stat-value">6\.0억원<\/div><\/div>/);
+  assert.doesNotMatch(body, /점유율 \d/);
   // 군더더기 문구는 없다: 직전 대비 · 우리 · (확인 대상 제품) · 경쟁사 합 카드
   assert.doesNotMatch(body, /직전 대비|우리|\(확인 대상 제품\)|경쟁사 \d+곳 합/);
   assert.match(body, /9\.0억원/); // 6억 + 3억 (안랩 7억은 확인 대상 제품이 아니라 제외)
