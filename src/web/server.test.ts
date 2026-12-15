@@ -390,6 +390,14 @@ test('시장 통계 화면: 경쟁사 비교 표는 모니터링 업체를 금�
   assert.match(section, /33\.3%/); // 나일소프트 3 / 9
 });
 
+test('시장 통계 화면: 제조사 순위에 "모니터링" 태그가 없고, "막대는 …" 설명 문구도 없다', async () => {
+  const { get } = setupM(marketRows());
+  const body = (await get('/market?view=month&date=2026-12-14')).body;
+  const section = body.slice(body.indexOf('제조사 순위'), body.indexOf('상위 수요기관'));
+  assert.match(section, /나일소프트/); // 모니터링 업체 행은 그대로 있다
+  assert.doesNotMatch(body, /class="chip">모니터링|막대는|상대 길이/);
+});
+
 test('시장 통계 화면: 시장은 확인 대상 제품만이다 (모니터링 업체가 아닌 제조사 · 목록 밖 제품은 제외)', async () => {
   const rows = [
     ...marketRows(),
